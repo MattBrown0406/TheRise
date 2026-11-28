@@ -3031,6 +3031,12 @@
       font-size: 11px;
     }
 
+    .regs-upcoming {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
     .regs-disclaimer {
       font-weight: 800;
       color: #5c4f38;
@@ -3113,6 +3119,7 @@
 
     .regs-compact .regs-checked,
     .regs-compact .regs-check-line,
+    .regs-compact .regs-upcoming,
     .regs-compact .regs-sections,
     .regs-compact .regs-verify,
     .regs-compact .regs-disclaimer {
@@ -5691,12 +5698,21 @@
     }
 
     /* Whether the bundled summary may be out of date: ODFW names a newer
-       booklet, or the calendar is in a later year than the bundled booklet
-       (each booklet takes effect Jan 1) whether or not a check got through. */
+       booklet that is in effect, or the calendar is in a later year than the
+       bundled booklet (each booklet takes effect Jan 1) whether or not a
+       check got through.
+
+       A newer booklet is usually published before its year starts, and the
+       check accepts next year's. Until Jan 1 (Pacific) of that year the
+       bundled rules are the ones in force, so naming it is not staleness:
+       a December check that read "2027 Oregon Sport Fishing Regulations"
+       used to mark every water Verify and every label "(2026 rules)" while
+       the 2026 rules still applied. regulationsUpcomingNotice says it
+       instead, and nothing is downgraded. */
     function regulationsStaleness(dateKey = pacificDateKey(), record = readRegulationsCheck()) {
       const bundled = ODFW_REGULATIONS_META.year;
       const today = regulationDateParts(dateKey);
-      if (record?.publishedYear && record.publishedYear > bundled) {
+      if (record?.publishedYear && record.publishedYear > bundled && (!today || today.year >= record.publishedYear)) {
         return {
           kind: "newer",
           message: `ODFW has published ${record.publishedYear} regulations. This summary is from ${bundled} and may be out of date - check ODFW before you fish.`
@@ -5711,6 +5727,15 @@
         };
       }
       return null;
+    }
+
+    // A newer booklet ODFW has published that is not in effect yet:
+    // information, not a warning. Empty once its year has started.
+    function regulationsUpcomingNotice(dateKey = pacificDateKey(), record = readRegulationsCheck()) {
+      const bundled = ODFW_REGULATIONS_META.year;
+      const today = regulationDateParts(dateKey);
+      if (!today || !record?.publishedYear || record.publishedYear <= bundled || today.year >= record.publishedYear) return "";
+      return `ODFW's ${record.publishedYear} regulations take effect Jan 1.${today.year === bundled ? ` Until then the ${bundled} rules summarized here apply.` : ""}`;
     }
 
     function regulationsCheckLine(record = readRegulationsCheck(), dateKey = pacificDateKey()) {
@@ -5827,7 +5852,8 @@
         stale ? `<p class="regs-verify regs-stale" role="note"><b>Verify with ODFW:</b> ${esc(stale.message)}</p>` : "",
         verify ? `<p class="regs-verify"><b>Verify with ODFW:</b> ${esc(entry?.uncertain || "This water's rules could not be confirmed.")}</p>` : ""
       ].join("");
-      const checkLine = `<p class="regs-check-line">${esc(regulationsCheckLine())}</p>`;
+      const upcoming = regulationsUpcomingNotice();
+      const checkLine = `${upcoming ? `<p class="regs-upcoming" role="note">${esc(upcoming)}</p>` : ""}<p class="regs-check-line">${esc(regulationsCheckLine())}</p>`;
       if (compact) {
         return `
           <section class="on-water-block regs-block regs-compact regs-${status}" data-regs-block="${attr(water.id)}" aria-label="${attr(`ODFW regulations for ${water.name}`)}">
@@ -6158,6 +6184,13 @@
     let waterSearchRepaint = null;
     let waterSortMode = "Best";
     let showHiddenWaters = false;
+    /* "Set alerts" on a hidden water has to show that water's card, and only
+       that card. Turning showHiddenWaters on for it put every hidden water
+       back into visibleWaters() for the session, so a water the angler hid
+       could become Today's top pick. This id is honoured by the Waters list
+       for rendering only - never by ranking - while that card stays open,
+       and is cleared on leaving Waters. */
+    let revealHiddenWaterId = null;
     let userLocation = null;
     let locationStatus = "idle";
     let expandedWaterId = null;
@@ -6844,11 +6877,16 @@
         saveActiveWater(nextWater.id);
       }
       if (hiddenWaterIds.includes(expandedWaterId)) expandedWaterId = null;
+      if (waterId === revealHiddenWaterId) revealHiddenWaterId = null;
       // Hiding pauses the water's alerts and showing it resumes them.
       if (alertRules[waterId] && savedWaterIds.includes(waterId)) {
-        syncAlertsToNative(false);
+        const resumed = !hiddenWaterIds.includes(waterId);
+        // An alert turned on while the water was hidden sent no rule, and
+        // the container asks only when it is handed one: showing the water
+        // is then the first chance to ask.
+        syncAlertsToNative(resumed && alertPermissionUnanswered() && alertRulesForNative().length > 0);
         const water = waterById(waterId);
-        if (!hiddenWaterIds.includes(waterId) && alertRules[waterId].greatDay.enabled) {
+        if (resumed && alertRules[waterId].greatDay.enabled) {
           if (plannerForWater(water).days.length || navigator.onLine === false) postGreatDaySchedule();
           else loadPlannerForecasts({ waterList: [water] });
         }
@@ -9464,6 +9502,19 @@
       if (plan.days.every((day) => day.regulationClosed)) return `${regulationStatusLabel("closed")} all week`;
       if (plan.days.every((day) => day.closure)) return "Typically snowed in all week";
       if (plan.days.every((day) => day.regulationClosed || day.closure)) return "Closed or snowed in all week";
+      /* A scored day with no best day is today, after its window (only today
+         is ever dropped from best-day). When nothing after it is open, "No
+         open day this week" sat above a scored, open today: say that today's
+         window has passed and why the rest of the week offers nothing. */
+      const scored = plan.days.filter((day) => typeof day.score === "number");
+      const rest = plan.days.filter((day) => typeof day.score !== "number");
+      if (scored.length === 1) {
+        if (!rest.length) return "Today's window has passed";
+        const closed = regulationStatusLabel("closed");
+        if (rest.every((day) => day.regulationClosed)) return `Today's window has passed - ${closed.charAt(0).toLowerCase()}${closed.slice(1)} the rest of the week`;
+        if (rest.every((day) => day.closure)) return "Today's window has passed - typically snowed in the rest of the week";
+        return "Today's window has passed - closed or snowed in the rest of the week";
+      }
       return "No open day this week";
     }
 
@@ -9745,11 +9796,14 @@
        on over an invalid range sends no rule, so the edit that makes the range
        valid is the first chance to ask. The container asks only if iOS never
        has. */
+    function alertPermissionUnanswered() {
+      return !["granted", "provisional", "denied"].includes(alertPermission);
+    }
+
     function setAlertRules(next, options = {}) {
       alertRules = normalizeAlertRules(next);
       writeStoredObject(ALERT_RULES_KEY, alertRules);
-      const unanswered = !["granted", "provisional", "denied"].includes(alertPermission);
-      const ask = Boolean(options.requestPermission) || (Boolean(options.userEdit) && unanswered && alertRulesForNative().length > 0);
+      const ask = Boolean(options.requestPermission) || (Boolean(options.userEdit) && alertPermissionUnanswered() && alertRulesForNative().length > 0);
       syncAlertsToNative(ask);
     }
 
@@ -9761,7 +9815,9 @@
       const turningOn = !rule[kind].enabled;
       setAlertRules({ ...alertRules, [waterId]: { ...rule, [kind]: { ...rule[kind], enabled: turningOn } } }, { requestPermission: turningOn, userEdit: true });
       if (kind === "greatDay") {
-        if (turningOn && !plannerForWater(water).days.length) {
+        // A hidden water's alerts are paused: nothing is fetched for it
+        // until it is shown again, which loads the forecast then.
+        if (turningOn && !alertsPaused(waterId) && !plannerForWater(water).days.length) {
           loadPlannerForecasts({ waterList: [water] });
         } else {
           postGreatDaySchedule();
@@ -10423,8 +10479,12 @@
       const temp = liveDisplayValue(water, "temp");
       const hatches = predictedHatches(water).slice(0, 3);
       const intel = localIntelForWater(water);
+      const closedLabel = waterClosedLabel(water);
       const reasons = [
-        `${primeWindowFor(water).replace("Prime window: ", "")} lines up with ${hatches[0] || "expected feeding"}.`,
+        // A closed or snowed-in water has no window to line anything up with.
+        closedLabel
+          ? `${closedLabel} - no prime window today.`
+          : `${primeWindowFor(water).replace("Prime window: ", "")} lines up with ${hatches[0] || "expected feeding"}.`,
         `${temp} water${clarity.measured ? ` and ${clarity.label.toLowerCase()} clarity` : ""} supports a ${fishScore(water)}/10 rating${flowContextLabel(water) ? `. ${flowContextLabel(water)}` : ""}.`,
         `${confidenceForWater(water)}: ${intel.sources?.length ? `local signal from ${intel.sources.slice(0, 2).join(" + ")}` : "weather, baseline hatch timing, and saved water profile"}.`
       ];
@@ -10484,7 +10544,7 @@
           <div class="panel-head">
             <div>
               <h3>Fish This Plan</h3>
-              <p class="subtle">${primeWindowFor(water)} - ${confidenceForWater(water)}</p>
+              <p class="subtle">${esc(waterClosedLabel(water) || primeWindowFor(water))} - ${confidenceForWater(water)}</p>
             </div>
             <button class="ghost-btn" data-trip-mode="${water.id}">Open Trip</button>
           </div>
@@ -11187,8 +11247,11 @@
 
     // One blob: URL per photo, made when it loads and revoked when it is
     // cleared or replaced. Falls back to the data URL where blob URLs are
-    // unavailable.
+    // unavailable - or were made but would not load (snapPhotoLoadFailed).
+    let snapBlobUrlsUnusable = false;
+
     function snapPhotoObjectUrl(dataUrl) {
+      if (snapBlobUrlsUnusable) return dataUrl;
       try {
         const [head, body] = String(dataUrl).split(",");
         const type = (head.match(/^data:([^;,]+)/) || [])[1] || "image/jpeg";
@@ -11203,6 +11266,30 @@
 
     function snapPhotoSrc() {
       return snapBug.photoUrl || snapBug.photo;
+    }
+
+    /* createObjectURL succeeding does not mean the image loads: whether a
+       blob: URL made by a page opened with loadFileURL loads in WKWebView is
+       unverified. When the photo's blob URL fails, every snap photo on screen
+       is switched to the data URL in place - no repaint, the angler's traits
+       stay as they are - and the rest of the session uses data URLs. Called
+       from the one delegated error listener. A data URL that fails as well
+       is left alone, so this cannot loop. */
+    function snapPhotoLoadFailed(image) {
+      const failed = image.getAttribute("src") || "";
+      // Only the current photo's URL counts: one already revoked by Clear
+      // or a replacement says nothing about whether blob URLs work.
+      if (!failed.startsWith("blob:") || !snapBug.photo || snapBug.photoUrl !== failed) return;
+      snapBlobUrlsUnusable = true;
+      try {
+        URL.revokeObjectURL(failed);
+      } catch {
+        // Already gone.
+      }
+      snapBug = { ...snapBug, photoUrl: snapBug.photo };
+      document.querySelectorAll("img[data-snap-img]").forEach((element) => {
+        if (element.getAttribute("src") === failed) element.setAttribute("src", snapBug.photo);
+      });
     }
 
     function clearSnapBug() {
@@ -11291,7 +11378,7 @@
         <div class="snap-result">
           <div class="snap-compare">
             <figure>
-              <img src="${attr(snapPhotoSrc())}" alt="Your photo">
+              <img src="${attr(snapPhotoSrc())}" data-snap-img alt="Your photo">
               <figcaption>Your photo</figcaption>
             </figure>
             <figure>
@@ -11344,7 +11431,7 @@
           <div class="snap-photo-column">
             <span class="snap-step-label">1. Colour - tap the bug's body</span>
             <div class="snap-photo-frame">
-              <img class="snap-photo" src="${attr(snapPhotoSrc())}" data-snap-sample alt="Your bug photo. Tap the bug's body to sample its colour.">
+              <img class="snap-photo" src="${attr(snapPhotoSrc())}" data-snap-img data-snap-sample alt="Your bug photo. Tap the bug's body to sample its colour.">
               ${sample ? `<i class="snap-marker" style="left:${(sample.fx * 100).toFixed(2)}%;top:${(sample.fy * 100).toFixed(2)}%"></i>` : ""}
             </div>
             <div class="snap-colour-row">
@@ -11661,7 +11748,7 @@
           <div class="water-card-main">
             <div class="water-top">
               <div>
-                <div class="water-rank-label">${seasonStatus === "closed" || snowedIn ? `${isTop ? "" : `#${rank} - `}${esc(waterClosedLabel(water))}` : isTop ? "Top Water Today" : `#${rank} Today`}</div>
+                <div class="water-rank-label">${seasonStatus === "closed" || snowedIn ? `${isTop ? "" : `${rank === null ? "Hidden" : `#${rank}`} - `}${esc(waterClosedLabel(water))}` : isTop ? "Top Water Today" : rank === null ? "Hidden water" : `#${rank} Today`}</div>
                 ${seasonStatus === "partial" || seasonStatus === "unknown" ? `<div class="regs-flag regs-${seasonStatus}">${esc(regulationStatusLabel(seasonStatus))}</div>` : ""}
                 ${snowedIn ? `<div class="regs-flag regs-snow">${esc(SNOWED_IN_REASON)}</div>` : ""}
                 ${isTop ? `<h2>${water.name}</h2>` : `<strong>${water.name}</strong>`}
@@ -11891,11 +11978,12 @@
       const query = waterQuery.trim().toLowerCase();
       const filtered = waters.filter((water) => {
         if (!showHiddenWaters && hiddenWaterIds.includes(water.id)) return false;
-        const matchesType = waterFilter === "All" || water.type === waterFilter;
-        const searchable = `${water.name} ${water.section} ${water.hatch.join(" ")} ${predictedHatches(water).join(" ")}`.toLowerCase();
-        return matchesType && (!query || searchable.includes(query));
+        return matchesWaterSearch(water, query);
       });
       const ranked = rankedWatersForCurrentMode(filtered);
+      // The one hidden water "Set alerts" opened: drawn, never ranked.
+      const revealedWater = revealedHiddenWater();
+      const revealed = revealedWater && matchesWaterSearch(revealedWater, query) ? revealedWater : null;
       // No match means no top water. Falling back to the selected water put a
       // water the filter had just excluded in the hero, headlined "TOP WATER
       // TODAY", directly above a count that read "0 waters".
@@ -11906,7 +11994,21 @@
       // trip planned for the Lower Deschutes onto Todd Lake - and clearing the
       // search did not move it back. Selection changes only in setActiveWater,
       // when a card is tapped.
-      return { filtered, ranked, topWater };
+      return { filtered, ranked, topWater, revealed };
+    }
+
+    function matchesWaterSearch(water, query) {
+      const matchesType = waterFilter === "All" || water.type === waterFilter;
+      const searchable = `${water.name} ${water.section} ${water.hatch.join(" ")} ${predictedHatches(water).join(" ")}`.toLowerCase();
+      return matchesType && (!query || searchable.includes(query));
+    }
+
+    // Only while that card is the open one, and only while it is hidden:
+    // collapsing it, or showing the water, ends the reveal.
+    function revealedHiddenWater() {
+      if (!revealHiddenWaterId || showHiddenWaters) return null;
+      if (expandedWaterId !== revealHiddenWaterId || !hiddenWaterIds.includes(revealHiddenWaterId)) return null;
+      return waterById(revealHiddenWaterId) || null;
     }
 
     function watersHeadlineMarkup(state) {
@@ -11938,6 +12040,7 @@
             <span>${waterFilter === "All" ? "No filter" : esc(waterFilter)}</span>
           </div>
           <p class="subtle">${term ? `Nothing matches "${esc(term)}".` : "Nothing matches this filter."} Clear the search or change the filter to see waters again.</p>
+          ${state.revealed ? `<div class="water-list">${waterRankCard(state.revealed, null)}</div>` : ""}
         `;
       }
       const rankedRest = state.ranked.slice(1);
@@ -11948,7 +12051,8 @@
           <span>${waterSortMode === "Near" && userLocation ? "Fishability + proximity" : "Ranked by fishability"}</span>
         </div>
         <div class="water-list">
-          ${rankedRest.length ? rankedRest.map((water, index) => waterRankCard(water, index + 2)).join("") : `<p class="subtle">No additional waters match this filter.</p>`}
+          ${state.revealed ? waterRankCard(state.revealed, null) : ""}
+          ${rankedRest.length ? rankedRest.map((water, index) => waterRankCard(water, index + 2)).join("") : state.revealed ? "" : `<p class="subtle">No additional waters match this filter.</p>`}
         </div>
       `;
     }
@@ -12176,7 +12280,7 @@
         return;
       }
       const water = tripWater();
-      const countdown = primeWindowCountdown(water);
+      const countdown = onWaterWindow(water);
       const node = document.querySelector("#trip [data-on-water-countdown]");
       const block = node?.closest?.("[data-on-water-window]");
       if (block && block.dataset.onWaterWindow !== countdown.state) {
@@ -12261,6 +12365,27 @@
         return { state: "during", text: `Prime window ends in ${durationLabel(endHour * 3600 - secondsNow)}`, range, start, end };
       }
       return { state: "after", text: "Prime window has passed for today", range, start, end };
+    }
+
+    /* What On the water's top card and the Live Activity show. A water in
+       its closed ODFW season, or typically snowed in, has no window to count
+       down to - everywhere else in the app it carries waterClosedLabel
+       instead of one, and here it used to count down to a prime window all
+       the same. State "closed" carries that label and no instants. */
+    function onWaterWindow(water, now = new Date()) {
+      const dateKey = pacificDateKey(now);
+      const closedLabel = waterClosedLabel(water, dateKey);
+      if (!closedLabel) return { ...primeWindowCountdown(water, now), closedLabel: "" };
+      return {
+        state: "closed",
+        text: closedLabel,
+        range: regulationSeasonStatus(water, dateKey) === "closed"
+          ? "No prime window in a closed season - see Regulations below"
+          : "No prime window today - check ODOT TripCheck / USFS for the road in",
+        start: null,
+        end: null,
+        closedLabel
+      };
     }
 
     function onWaterFlies(water) {
@@ -12492,11 +12617,14 @@
     }
 
     function liveActivityContent(water) {
-      const countdown = primeWindowCountdown(water);
+      const countdown = onWaterWindow(water);
       return {
         waterId: water.id,
         waterName: water.name,
         primeWindowState: countdown.state,
+        // "Closed season (ODFW)" or "Typically snowed in" when the state is
+        // "closed"; an empty string in every other state.
+        closedLabel: countdown.closedLabel,
         primeWindowStart: countdown.start ? countdown.start.toISOString() : null,
         primeWindowEnd: countdown.end ? countdown.end.toISOString() : null,
         flow: String(liveDisplayValue(water, "flow") || ""),
@@ -12575,7 +12703,7 @@
     }
 
     function onWaterMarkup(water) {
-      const countdown = primeWindowCountdown(water);
+      const countdown = onWaterWindow(water);
       const flies = onWaterFlies(water);
       const fly = onWaterCurrentFly(water);
       const position = flies.indexOf(fly) + 1;
@@ -14001,6 +14129,11 @@
     }
 
     function activateTab(tab) {
+      // A hidden water's card opened by "Set alerts" goes when Waters does.
+      if (tab !== "waters" && revealHiddenWaterId) {
+        revealHiddenWaterId = null;
+        dirtyScreens.add("waters");
+      }
       // Rebuild the screen before revealing it if it went stale while hidden.
       if (dirtyScreens.has(tab)) {
         renderScreen(tab);
@@ -14470,8 +14603,9 @@
       ["[data-edit-alerts]", (element) => {
         const waterId = element.dataset.editAlerts;
         if (!waterById(waterId)) return;
-        // A hidden water's card is not on the list unless hidden waters are.
-        if (hiddenWaterIds.includes(waterId)) showHiddenWaters = true;
+        // A hidden water's card is not on the list; this one is drawn for
+        // as long as it stays open, without un-hiding any water.
+        revealHiddenWaterId = hiddenWaterIds.includes(waterId) ? waterId : null;
         waterQuery = "";
         waterFilter = "All";
         expandedWaterId = waterId;
@@ -14507,6 +14641,7 @@
           waterFilter = "All";
         }
         expandedWaterId = expandedWaterId === element.dataset.water ? null : element.dataset.water;
+        if (expandedWaterId !== revealHiddenWaterId) revealHiddenWaterId = null;
         saveActiveWater(element.dataset.water);
         renderAll();
         if (isShortcut) {
@@ -14605,6 +14740,14 @@
         event.preventDefault();
         saveLogEntry(form);
       });
+
+      // An image's error event does not bubble, so this one listener is on
+      // the capture phase. Registered here once, like the rest - never on
+      // the <img> a repaint would replace.
+      document.addEventListener("error", (event) => {
+        const target = event.target;
+        if (target instanceof Element && target.matches("img[data-snap-img]")) snapPhotoLoadFailed(target);
+      }, true);
     }
 
     // Save is async — it awaits the photo decode, which is a real second or two

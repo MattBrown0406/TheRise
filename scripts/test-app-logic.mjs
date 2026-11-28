@@ -1535,9 +1535,23 @@ group("ODFW regulations: the March 1 check for a new booklet");
   assert(due({}, "2027-01-01") === false, "while the network check still waits for Mar 1");
   assert(stale("2027-03-01", {})?.kind === "calendar", "from Mar 1 the calendar warns even if no check ever got through");
   assert(stale("2028-01-15", {})?.kind === "calendar", "and keeps warning in later years");
-  const newer = stale("2026-12-20", { publishedYear: 2027 });
+  // R7: a booklet published ahead of its year is not in force until Jan 1.
+  assert(stale("2026-12-20", { publishedYear: 2027 }) === null && stale("2026-12-31", { publishedYear: 2027 }) === null,
+    "next year's booklet, read in December, does not make this year's rules stale");
+  const upcomingNotice = context.regulationsUpcomingNotice;
+  assert(upcomingNotice("2026-12-20", { publishedYear: 2027 }) === "ODFW's 2027 regulations take effect Jan 1. Until then the 2026 rules summarized here apply.",
+    `it is said as information instead (${upcomingNotice("2026-12-20", { publishedYear: 2027 })})`);
+  assert(upcomingNotice("2027-01-01", { publishedYear: 2027 }) === "" && upcomingNotice("2026-12-20", { publishedYear: 2026 }) === ""
+    && upcomingNotice("2026-12-20", {}) === "" && upcomingNotice("garbage", { publishedYear: 2027 }) === "",
+    "and only while that booklet is still ahead: not from Jan 1, not for the bundled year, not without a check");
+  assert(context.regulationStatusLabel("closed", stale("2026-12-20", { publishedYear: 2027 })) === "Closed season (ODFW)",
+    "season labels stay ODFW's while the bundled rules are the ones in force");
+  const newer = stale("2027-01-01", { publishedYear: 2027 });
   assert(newer?.kind === "newer" && newer.message === "ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish.",
-    `a newer booklet seen by the check warns at once (${newer?.message})`);
+    `from Jan 1 of its year a newer booklet seen by the check warns (${newer?.message})`);
+  assert(stale("2027-06-01", { publishedYear: 2028 })?.kind === "calendar" && upcomingNotice("2027-06-01", { publishedYear: 2028 }) === "ODFW's 2028 regulations take effect Jan 1.",
+    "a booklet two years on leaves the calendar warning in charge, and does not say the bundled rules apply");
+  assert(stale("garbage", { publishedYear: 2027 })?.kind === "newer", "a date that cannot be read still warns about a newer booklet");
   assert(stale("2026-12-20", { publishedYear: 2026 }) === null, "the same booklet year is not news");
   assert(context.regulationStatusLabel("closed", newer) === "Closed season (2026 rules)" && context.regulationStatusLabel("closed", null) === "Closed season (ODFW)",
     "while stale, season labels say whose rules they are");
@@ -1546,13 +1560,23 @@ group("ODFW regulations: the March 1 check for a new booklet");
   context.localStorage.setItem(app.REGS_CHECK_KEY, JSON.stringify({ year: 2026, ok: true, checkedAt: "2026-12-20T18:00:00Z", attemptedOn: "2026-12-20", publishedYear: 2027 }));
   const realKey = context.pacificDateKey;
   context.pacificDateKey = (date) => (date ? realKey(date) : "2026-12-20");
+  // R7: December 2026, the 2027 booklet already on ODFW's page.
+  const early = context.regulationsBlock(water("crooked"));
+  assert(early.includes("ODFW&#39;s 2027 regulations take effect Jan 1. Until then the 2026 rules summarized here apply."),
+    "in December the block says the 2027 regulations take effect Jan 1");
+  assert(!/ODFW has published|may be out of date|regs-stale|Verify with ODFW:/.test(early), "without warning, or treating a confirmed entry as one to verify");
+  assert(/Open season \(ODFW\)/.test(early) && !/2026 rules\)/.test(early), "and the status stays ODFW's");
+  assert(/Checked for new ODFW regulations Dec 20, 2026/.test(early), "the block says when the check last ran");
+  assert(context.fishabilitySummary(water("whychus")) === "Closed season (ODFW)", "a closed water's label is not downgraded either");
+  assert(!context.regulationsBlock(water("crooked"), { compact: true, brief: true }).includes("take effect Jan 1"), "the short On the water block leaves the notice to Trip");
+  context.pacificDateKey = (date) => (date ? realKey(date) : "2027-01-01");
   const block = context.regulationsBlock(water("crooked"));
-  assert(block.includes("ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish."), "every Regulations block carries the warning");
-  assert(/Verify with ODFW:/.test(block), "and treats the entry as one to verify");
+  assert(block.includes("ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish."), "from Jan 1 every Regulations block carries the warning");
+  assert(/Verify with ODFW:/.test(block) && !/take effect Jan 1/.test(block), "and treats the entry as one to verify");
   assert(/Open season \(2026 rules\)/.test(block), "the status says it is the 2026 rules");
-  assert(/Checked for new ODFW regulations Dec 20, 2026/.test(block), "the block says when the check last ran");
   assert(context.regulationSeasonStatus(water("whychus")) === "closed", "season gating still runs on the bundled rules");
   assert(context.fishabilitySummary(water("whychus")) === "Closed season (2026 rules)", "and its closed label names the year");
+  context.pacificDateKey = (date) => (date ? realKey(date) : "2026-12-20");
   context.localStorage.setItem(app.REGS_CHECK_KEY, JSON.stringify({ year: 2026, ok: false, attemptedOn: "2026-12-19" }));
   assert(/Couldn(&#39;|&#039;|')t check for new ODFW regulations yet - will retry/.test(context.regulationsBlock(water("crooked"))), "a failed check says it will retry");
   assert(!/ODFW has published/.test(context.regulationsBlock(water("crooked"))), "and claims no new booklet");
@@ -1912,7 +1936,7 @@ group("Audit round 2 (A4, A9, A10): the week planner's summary, partial access a
     "a week closed by the ODFW season says so, not snowed in");
   assert(summary({ best: null, days: [{ closure: {} }, { closure: {} }] }) === "Typically snowed in all week", "an all-snow week says snowed in");
   assert(summary({ best: null, days: [{ regulationClosed: true }, { closure: {} }] }) === "Closed or snowed in all week", "a mixed week says both");
-  assert(summary({ best: null, days: [{ score: 6 }] }) === "No open day this week", "a week whose only open day is over has no best day");
+  assert(summary({ best: null, days: [{ score: 6 }] }) === "Today's window has passed", "a forecast whose only day is today, after its window, says the window has passed");
 
   // Whychus in November: every day is closed by ODFW, none by snow.
   const coords = app.waterCoordinates.whychus;
@@ -2342,6 +2366,216 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   assert(/const originalWaterId = \(waterById\(original\.waterId\) \|\| waters\.find\(\(item\) => item\.name === original\.waterName\)\)\?\.id;/.test(html)
     && /if \(waterField && waterField !== originalWaterId\)/.test(html),
     "an edit compares the chosen water with the water the entry resolves to");
+}
+
+group("Audit round 3 (R3): an alert turned on while its water is hidden asks, and fetches, when the water is shown");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const posted = [];
+  context.webkit = { messageHandlers: { riseAlerts: { postMessage: (message) => posted.push(JSON.parse(JSON.stringify(message))) } } };
+  const realLoad = context.loadPlannerForecasts;
+  const loads = [];
+  context.loadPlannerForecasts = (options = {}) => { loads.push((options.waterList || []).map((item) => item.id).join(",")); return Promise.resolve(false); };
+  const realOnline = context.navigator.onLine;
+  context.navigator.onLine = true;
+  context.setAlertRules({});
+  app.setPlannerForecasts({});
+  run("alertPermission = 'notDetermined'");
+  if (!app.savedWatersNow().includes("metolius")) context.toggleSavedWater("metolius");
+  if (run("hiddenWaterIds").includes("metolius")) context.toggleHiddenWater("metolius");
+
+  context.toggleHiddenWater("metolius");
+  posted.length = 0;
+  loads.length = 0;
+  context.toggleAlert("metolius", "greatDay");
+  const paused = posted.find((message) => message.action === "setRules");
+  assert(paused && paused.rules.length === 0, `a first alert on a hidden water hands the container no rule, so iOS is not asked yet (${JSON.stringify(paused)})`);
+  assert(loads.length === 0, `and its forecast is not fetched while it is paused (${loads.join(" | ") || "no load"})`);
+  assert(app.alertRulesNow().metolius?.greatDay?.enabled === true, "the rule is kept for when the water is shown");
+
+  posted.length = 0;
+  context.toggleHiddenWater("metolius");
+  const resumed = posted.find((message) => message.action === "setRules");
+  assert(resumed?.requestPermission === true && resumed.rules.some((rule) => rule.waterId === "metolius" && rule.greatDay),
+    `showing the water sends the rule and asks for permission (${JSON.stringify(resumed)?.slice(0, 140)})`);
+  assert(loads.length === 1 && loads[0] === "metolius", `and loads its forecast then (${loads.join(" | ")})`);
+
+  // Hiding never asks, and an answered permission is not asked for again.
+  posted.length = 0;
+  context.toggleHiddenWater("metolius");
+  assert(posted.find((message) => message.action === "setRules")?.requestPermission === false, "hiding a water asks for nothing");
+  context.riseAlertsResult({ action: "permission", status: "denied" });
+  posted.length = 0;
+  context.toggleHiddenWater("metolius");
+  assert(posted.find((message) => message.action === "setRules")?.requestPermission === false, "once iOS has answered, showing a water does not ask again");
+  // A resumed water with no rule the container can act on has nothing to ask for.
+  run("alertPermission = 'notDetermined'");
+  context.toggleHiddenWater("metolius");
+  context.toggleAlert("metolius", "greatDay");
+  posted.length = 0;
+  context.toggleHiddenWater("metolius");
+  assert(posted.every((message) => message.action !== "setRules" || message.requestPermission === false),
+    "showing a water whose alerts are all off does not ask");
+
+  context.setAlertRules({});
+  context.toggleSavedWater("metolius");
+  run("alertPermission = 'unknown'");
+  context.loadPlannerForecasts = realLoad;
+  context.navigator.onLine = realOnline;
+  context.webkit = undefined;
+}
+
+group("Audit round 3 (R4): On the water, its Live Activity and the cards carry a closed or snowed-in label, not a prime window");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const water = (id) => app.waters.find((item) => item.id === id);
+  // Nov 28, 9:30 AM Pacific: East Lake's road is typically gated, Tumalo
+  // Creek's season closed Oct 31, the Crooked is open all year.
+  const morning = new Date("2026-11-28T17:30:00Z");
+  const snowed = context.onWaterWindow(water("east-lake"), morning);
+  assert(snowed.state === "closed" && snowed.text === "Typically snowed in" && snowed.closedLabel === "Typically snowed in" && snowed.start === null && snowed.end === null
+    && /TripCheck/.test(snowed.range), `East Lake in late November has no countdown (${snowed.text} / ${snowed.range})`);
+  const closed = context.onWaterWindow(water("tumalo"), morning);
+  assert(closed.state === "closed" && closed.text === "Closed season (ODFW)" && closed.start === null && /Regulations/.test(closed.range),
+    `nor has Tumalo Creek in its closed season (${closed.text} / ${closed.range})`);
+  const open = context.onWaterWindow(water("crooked"), morning);
+  assert(["before", "during", "after", "unknown"].includes(open.state) && open.closedLabel === "" && /^Prime window/.test(open.text),
+    `an open water still counts down (${open.state}: ${open.text})`);
+  assert(context.onWaterWindow(water("east-lake"), new Date("2026-07-10T17:30:00Z")).state !== "closed", "and East Lake counts down in July");
+
+  const realKey = context.pacificDateKey;
+  context.pacificDateKey = () => "2026-11-28";
+  const realPro = run("proAccessActive");
+  run("proAccessActive = true");
+  const live = context.liveActivityContent(water("east-lake"));
+  assert(live.primeWindowState === "closed" && live.closedLabel === "Typically snowed in" && live.primeWindowStart === null && live.primeWindowEnd === null,
+    `the Live Activity is told the water is closed, with the label and no instants (${JSON.stringify({ state: live.primeWindowState, label: live.closedLabel })})`);
+  assert(context.liveActivityContent(water("tumalo")).closedLabel === "Closed season (ODFW)", "a closed season sends its own label");
+  const liveOpen = context.liveActivityContent(water("crooked"));
+  assert(liveOpen.primeWindowState !== "closed" && liveOpen.closedLabel === "", "an open water sends an empty closedLabel");
+  const markup = context.onWaterMarkup(water("east-lake"));
+  assert(/data-on-water-window="closed"/.test(markup) && /<strong data-on-water-countdown>Typically snowed in<\/strong>/.test(markup) && !/Prime window (starts|ends) in/.test(markup),
+    "On the water shows the label in place of the countdown");
+  assert(/data-fish-on="east-lake"/.test(markup), "and Fish on! stays available");
+  const why = context.whyThisWaterReasons(water("tumalo"));
+  assert(why[0] === "Closed season (ODFW) - no prime window today." && !why.some((line) => /lines up with/.test(line)),
+    `the why-card does not line a hatch up with a window on a closed water (${why[0]})`);
+  assert(context.whyThisWaterReasons(water("east-lake"))[0] === "Typically snowed in - no prime window today.", "nor on a snowed-in one");
+  assert(/lines up with/.test(context.whyThisWaterReasons(water("crooked"))[0]), "an open water keeps its window line");
+  const plan = context.fishPlanPanel(water("tumalo"));
+  assert(/<p class="subtle">Closed season \(ODFW\) - /.test(plan) && !/Prime window/.test(plan), "Fish This Plan carries the closed label instead of a prime window");
+  assert(/<p class="subtle">Typically snowed in - /.test(context.fishPlanPanel(water("east-lake"))), "and the snowed-in one");
+  assert(/<p class="subtle">Prime window: /.test(context.fishPlanPanel(water("crooked"))), "an open water's plan still names its window");
+  run(`proAccessActive = ${realPro}`);
+  context.pacificDateKey = realKey;
+}
+
+group("Audit round 3 (R5): Set alerts on a hidden water shows that card without un-hiding any water");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const action = (selector) => app.clickActions.find(([name]) => name === selector)[1];
+  run("showHiddenWaters = false");
+  const hiddenBefore = [...run("hiddenWaterIds")];
+  hiddenBefore.forEach((id) => context.toggleHiddenWater(id));
+  const top = context.topRecommendedWater().id;
+  const wasSaved = app.savedWatersNow().includes(top);
+  if (!wasSaved) context.toggleSavedWater(top);
+  context.toggleHiddenWater(top);
+  const next = context.topRecommendedWater().id;
+  assert(next !== top, `hiding the top pick moves the top pick (${top} > ${next})`);
+
+  action("[data-edit-alerts]")({ dataset: { editAlerts: top } });
+  assert(run("showHiddenWaters") === false && run("revealHiddenWaterId") === top && run("expandedWaterId") === top,
+    "Set alerts opens that card without turning Showing Hidden on");
+  assert(context.topRecommendedWater().id === next && !context.visibleWaters().some((item) => item.id === top),
+    `the hidden water stays out of the ranking and is not Today's top pick again (${context.topRecommendedWater().id})`);
+  assert(!context.plannerWaters().some((item) => item.id === top), "nor in the planner");
+  let state = context.watersSearchState();
+  assert(state.revealed?.id === top && !state.ranked.some((item) => item.id === top) && !state.filtered.some((item) => item.id === top) && state.topWater.id !== top,
+    "the Waters list draws it outside the ranking");
+  const results = context.watersResultsMarkup(state);
+  assert(results.includes(`data-alert-editor="${top}"`) && /Hidden (water|- )/.test(results) && results.includes("1 hidden"),
+    "with its alert editor, labelled hidden, and still counted as hidden");
+
+  // Leaving Waters, collapsing the card or showing the water all end it.
+  context.activateTab("today");
+  assert(run("revealHiddenWaterId") === null && context.watersSearchState().revealed === null, "leaving Waters ends the reveal");
+  action("[data-edit-alerts]")({ dataset: { editAlerts: top } });
+  run("expandedWaterId = null");
+  assert(context.watersSearchState().revealed === null, "a collapsed card is not drawn");
+  action("[data-edit-alerts]")({ dataset: { editAlerts: top } });
+  context.toggleHiddenWater(top);
+  assert(run("revealHiddenWaterId") === null && context.visibleWaters().some((item) => item.id === top), "showing the water ends it and puts the water back in the list");
+  action("[data-edit-alerts]")({ dataset: { editAlerts: top } });
+  assert(run("revealHiddenWaterId") === null, "Set alerts on a water that is not hidden reveals nothing");
+
+  run("expandedWaterId = null");
+  if (!wasSaved) context.toggleSavedWater(top);
+  hiddenBefore.forEach((id) => context.toggleHiddenWater(id));
+}
+
+group("Audit round 3 (R6): a scored today after its window is not summarised as no open day");
+{
+  const water = (id) => app.waters.find((item) => item.id === id);
+  const summary = context.plannerSummaryLine;
+  const realKey = context.pacificDateKey;
+  const realHour = context.currentHour;
+  const realWindow = context.primeWindowHours;
+  context.primeWindowHours = () => [11, 15];
+  const forecast = (id, grid, dates) => {
+    const coords = app.waterCoordinates[id];
+    app.setNwsGrid(`${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}`, `https://api.weather.gov/gridpoints/PDT/${grid}/forecast/hourly`);
+    return { [`https://api.weather.gov/gridpoints/PDT/${grid}/forecast`]: { fetchedAt: new Date().toISOString(),
+      days: dates.map((date) => ({ date, highF: 48, windMph: 6, forecast: "Cloudy" })) } };
+  };
+  // Tumalo Creek, Oct 31, 7 PM: the last open day of its season, already fished.
+  app.setPlannerForecasts(forecast("tumalo", "41,41", ["2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]));
+  context.pacificDateKey = (date) => (date ? realKey(date) : "2026-10-31");
+  context.currentHour = () => 19;
+  const tumalo = context.plannerForWater(water("tumalo"), "2026-10-31");
+  assert(tumalo.best === null && tumalo.days[0].score !== null && tumalo.days.slice(1).every((day) => day.regulationClosed),
+    "Tumalo on Oct 31 evening: today is scored, the rest of the week is closed season");
+  assert(summary(tumalo) === "Today's window has passed - closed season (ODFW) the rest of the week", `and the summary says exactly that (${summary(tumalo)})`);
+  context.currentHour = () => 9;
+  assert(/^Best: Sat /.test(summary(context.plannerForWater(water("tumalo"), "2026-10-31"))), "before the window ends, today is still the best day");
+
+  // East Lake, Nov 14, 4 PM: the road is typically gated from the 15th.
+  app.setPlannerForecasts(forecast("east-lake", "42,42", ["2026-11-14", "2026-11-15", "2026-11-16"]));
+  context.pacificDateKey = (date) => (date ? realKey(date) : "2026-11-14");
+  context.currentHour = () => 16;
+  const eastLake = context.plannerForWater(water("east-lake"), "2026-11-14");
+  assert(eastLake.best === null && eastLake.days[0].score !== null && summary(eastLake) === "Today's window has passed - typically snowed in the rest of the week",
+    `East Lake on Nov 14 afternoon (${summary(eastLake)})`);
+
+  const today = { score: 6.2 };
+  assert(summary({ best: null, days: [today, { score: null, regulationClosed: true }, { score: null, closure: {} }] }) === "Today's window has passed - closed or snowed in the rest of the week",
+    "a mixed rest of the week names both");
+  assert(summary({ best: null, days: [{ score: null, regulationClosed: true }, { score: null, regulationClosed: true }] }) === "Closed season (ODFW) all week",
+    "a week with no scored day reads as before");
+  context.primeWindowHours = realWindow;
+  context.currentHour = realHour;
+  context.pacificDateKey = realKey;
+  app.setPlannerForecasts({});
+}
+
+group("Audit round 3 (R8): a snap photo whose blob: URL will not load falls back to the data URL");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const image = (src) => ({ getAttribute: () => src });
+  const photo = "data:image/jpeg;base64,AAAA";
+  run(`snapBug = { ...snapBug, status: "ready", photo: "${photo}", photoUrl: "blob:current" }`);
+  context.snapPhotoLoadFailed(image("blob:revoked-earlier"));
+  assert(context.snapPhotoSrc() === "blob:current" && run("snapBlobUrlsUnusable") === false, "an error on a URL that is not the current photo's changes nothing");
+  context.snapPhotoLoadFailed(image("blob:current"));
+  assert(context.snapPhotoSrc() === photo && run("snapBug.photoUrl") === photo, "the current photo's failed blob: URL is replaced by the data URL");
+  assert(run("snapBlobUrlsUnusable") === true, "and the session stops making blob: URLs");
+  context.snapPhotoLoadFailed(image(photo));
+  assert(context.snapPhotoSrc() === photo, "a data URL that fails too is left alone - no loop");
+  const bind = html.slice(html.indexOf("function bindDelegatedEvents()"), html.indexOf("let logSaveInFlight"));
+  assert(/document\.addEventListener\("error", \(event\) => \{[\s\S]*?snapPhotoLoadFailed\(target\);?\s*\}, true\);/.test(bind),
+    "the error listener is delegated once from bindDelegatedEvents, on the capture phase");
+  assert(!/onerror=/.test(html.slice(html.indexOf("function snapResultCard"), html.indexOf("function bugImageStyle"))), "and no per-image handler is rendered");
+  run("clearSnapBug(); snapBlobUrlsUnusable = false");
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
