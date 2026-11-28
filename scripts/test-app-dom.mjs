@@ -3972,6 +3972,176 @@ try {
     await page.close();
   }
 
+  /* ---------------------------------------------------------------- */
+  group("Audit round 3 (R1): an alert range edited in place says at once whether the rule can fire");
+
+  {
+    // The bridge replies to every setRules, as the container does, with a
+    // permission that has not changed - so nothing repaints the editor.
+    const page = await openApp(browser, {
+      before: `
+        localStorage.setItem("riseSavedWaters.v1", JSON.stringify(["crooked"]));
+        window.__alerts = [];
+        window.webkit = { messageHandlers: { riseAlerts: { postMessage: (message) => {
+          window.__alerts.push(JSON.parse(JSON.stringify(message)));
+          if (message.action === "setRules" || message.action === "status") {
+            setTimeout(() => window.riseAlertsResult({ action: "permission", status: "granted" }), 5);
+          }
+        } } } };`
+    });
+    const result = await page.evaluate(async () => {
+      const settle = () => new Promise((done) => setTimeout(done, 40));
+      await settle();
+      expandedWaterId = "crooked";
+      saveActiveWater("crooked");
+      renderAll();
+      activateTab("waters");
+      const editor = () => document.querySelector('#waters [data-alert-editor="crooked"]');
+      const note = () => editor().querySelector(".alert-rule small").textContent.trim();
+      editor().querySelector('[data-alert-toggle="flow"]').click();
+      await settle();
+      const valid = note();
+      const range = { ...alertRules.crooked.flow };
+      // Min goes above Max, then the angler taps Max: a change event, no repaint.
+      const min = editor().querySelector("input[data-alert-field=flowMin]");
+      min.focus();
+      min.value = String(range.max + 600);
+      window.__alerts.length = 0;
+      min.dispatchEvent(new Event("change", { bubbles: true }));
+      const max = editor().querySelector("input[data-alert-field=flowMax]");
+      max.focus();
+      const sent = window.__alerts.filter((message) => message.action === "setRules").pop();
+      await settle();
+      const invalid = note();
+      const kept = editor().querySelector("input[data-alert-field=flowMin]") === min
+        && editor().querySelector("input[data-alert-field=flowMax]") === max && document.activeElement === max;
+      const toggle = editor().querySelector('[data-alert-toggle="flow"]').textContent.trim();
+      // Fixing the range takes the warning away again, still without a repaint.
+      max.value = String(range.max + 900);
+      window.__alerts.length = 0;
+      max.dispatchEvent(new Event("change", { bubbles: true }));
+      const fixed = window.__alerts.filter((message) => message.action === "setRules").pop();
+      await settle();
+      return {
+        valid, invalid, kept, toggle, after: note(),
+        sentFlow: sent?.rules?.some((rule) => rule.waterId === "crooked" && rule.flow) ?? null,
+        fixedFlow: fixed?.rules?.find((rule) => rule.waterId === "crooked")?.flow || null,
+        stillKept: editor().querySelector("input[data-alert-field=flowMax]") === max && document.activeElement === max,
+        want: { min: range.max + 600, max: range.max + 900 }
+      };
+    });
+    assert(/^Read from USGS gauge 14080500 /.test(result.valid), `a valid range says how it is checked (${result.valid})`);
+    assert(result.sentFlow === false, "a minimum above the maximum sends the container no flow rule");
+    assert(result.invalid === "Set a minimum below the maximum, or this alert stays off.",
+      `and the editor says so at once, under a toggle that still reads "${result.toggle}" (${result.invalid})`);
+    assert(result.kept, "without rebuilding the fields or taking focus from the one just tapped");
+    assert(result.fixedFlow?.min === result.want.min && result.fixedFlow?.max === result.want.max, `the corrected range is sent (${JSON.stringify(result.fixedFlow)})`);
+    assert(/^Read from USGS gauge 14080500 /.test(result.after) && result.stillKept,
+      `and the warning is gone again, in place (${result.after})`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Audit round 3 (R2): Log Catch on another water does not save the first water's draft form");
+
+  {
+    // quickLog(id): Trip for that water, then its Log Catch button.
+    const quickLog = `async (waterId) => {
+      saveActiveWater(waterId);
+      renderAll();
+      activateTab("trip");
+      document.querySelector('#trip [data-quick-log="' + waterId + '"]').click();
+      await new Promise((done) => requestAnimationFrame(done));
+      return document.querySelector("#logForm");
+    }`;
+    const save = `async () => {
+      document.querySelector("#logForm button[type=submit]").click();
+      await new Promise((done) => setTimeout(done, 200));
+      return getLogs()[0];
+    }`;
+
+    // A draft with typing in it moves to the requested water and keeps the typing.
+    let page = await openApp(browser);
+    const typed = await page.evaluate(async (quickLogSource, saveSource) => {
+      const quickLog = eval(`(${quickLogSource})`);
+      const first = await quickLog("lower-deschutes");
+      const firstWater = first.querySelector("[name=water]").value;
+      const firstFly = first.querySelector("[name=fly]").value;
+      first.querySelector("[name=notes]").value = "DRAFT NOTE";
+      first.querySelector("[name=length]").value = "17";
+      // A water whose default fly differs, so a fly left behind would show.
+      const metolius = waters.find((water) => water.id !== "lower-deschutes" && selectedWaterFly(water) !== firstFly) || waterById("metolius");
+      const second = await quickLog(metolius.id);
+      const shown = {
+        sameForm: second === first,
+        water: second.querySelector("[name=water]").value,
+        fly: second.querySelector("[name=fly]").value,
+        notes: second.querySelector("[name=notes]").value,
+        length: second.querySelector("[name=length]").value
+      };
+      const saved = await eval(`(${saveSource})`)();
+      return {
+        firstWater, firstFly, shown, wantFly: selectedWaterFly(metolius), want: { id: metolius.id, name: metolius.name },
+        saved: { waterId: saved?.waterId, waterName: saved?.waterName, fly: saved?.fly, notes: saved?.notes, length: saved?.length, flow: saved?.flow },
+        wantFlow: liveDisplayValue(metolius, "flow"), count: getLogs().length
+      };
+    }, quickLog, save);
+    assert(typed.firstWater === "lower-deschutes", `the first Log Catch opens the form for its water (${typed.firstWater}, ${typed.firstFly})`);
+    assert(typed.shown.water === typed.want.id, `Log Catch on ${typed.want.name} shows ${typed.want.name} in the form (${typed.shown.water})`);
+    assert(typed.shown.fly === typed.wantFly && typed.wantFly !== typed.firstFly, `an untyped fly becomes that water's default (${typed.firstFly} > ${typed.shown.fly})`);
+    assert(typed.shown.sameForm && typed.shown.notes === "DRAFT NOTE" && typed.shown.length === "17",
+      `the note and length the angler typed are kept (${typed.shown.notes}, ${typed.shown.length})`);
+    assert(typed.count === 1 && typed.saved.waterId === typed.want.id && typed.saved.waterName === typed.want.name && typed.saved.notes === "DRAFT NOTE"
+      && typed.saved.fly === typed.wantFly && typed.saved.flow === typed.wantFlow,
+      `Save writes the catch on ${typed.want.name} with its readings (${JSON.stringify(typed.saved)})`);
+    await page.close();
+
+    // An untouched form is dropped: a fresh one is built for the requested water.
+    page = await openApp(browser);
+    const untouched = await page.evaluate(async (quickLogSource, saveSource) => {
+      const quickLog = eval(`(${quickLogSource})`);
+      const first = await quickLog("lower-deschutes");
+      const second = await quickLog("metolius");
+      const shown = { fresh: second !== first && !first.isConnected, forms: document.querySelectorAll("#logForm").length,
+        water: second.querySelector("[name=water]").value, fly: second.querySelector("[name=fly]").value };
+      const saved = await eval(`(${saveSource})`)();
+      return { shown, wantFly: selectedWaterFly(waterById("metolius")), savedWater: saved?.waterId, savedFly: saved?.fly };
+    }, quickLog, save);
+    assert(untouched.shown.fresh && untouched.shown.forms === 1, "an untouched form for the first water is dropped, not kept");
+    assert(untouched.shown.water === "metolius" && untouched.shown.fly === untouched.wantFly,
+      `and the new form is for the requested water and its fly (${untouched.shown.water}, ${untouched.shown.fly})`);
+    assert(untouched.savedWater === "metolius" && untouched.savedFly === untouched.wantFly, `which is what Save writes (${untouched.savedWater}, ${untouched.savedFly})`);
+    await page.close();
+
+    // A photo, or a fly the angler typed, is a draft too.
+    page = await openApp(browser);
+    const kept = await page.evaluate(async (quickLogSource) => {
+      const quickLog = eval(`(${quickLogSource})`);
+      const first = await quickLog("lower-deschutes");
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array([1, 2, 3])], "fish.jpg", { type: "image/jpeg" }));
+      first.querySelector("[name=photo]").files = transfer.files;
+      const second = await quickLog("metolius");
+      const photoOnly = { sameForm: second === first, files: second.querySelector("[name=photo]").files.length,
+        water: second.querySelector("[name=water]").value, fly: second.querySelector("[name=fly]").value };
+      second.querySelector("[name=fly]").value = "My Own Fly #12";
+      const third = await quickLog("crooked");
+      const typedFly = { sameForm: third === first, water: third.querySelector("[name=water]").value, fly: third.querySelector("[name=fly]").value,
+        files: third.querySelector("[name=photo]").files.length };
+      // The same water again is no request to change anything.
+      third.querySelector("[name=notes]").value = "STILL HERE";
+      const fourth = await quickLog("crooked");
+      return { photoOnly, typedFly, wantFly: selectedWaterFly(waterById("metolius")),
+        again: { sameForm: fourth === first, notes: fourth.querySelector("[name=notes]").value, fly: fourth.querySelector("[name=fly]").value } };
+    }, quickLog);
+    assert(kept.photoOnly.sameForm && kept.photoOnly.files === 1 && kept.photoOnly.water === "metolius" && kept.photoOnly.fly === kept.wantFly,
+      `a form holding only a chosen photo keeps the photo and moves to the requested water (${JSON.stringify(kept.photoOnly)})`);
+    assert(kept.typedFly.sameForm && kept.typedFly.water === "crooked" && kept.typedFly.fly === "My Own Fly #12" && kept.typedFly.files === 1,
+      `a fly the angler typed is not replaced by the next water's default (${JSON.stringify(kept.typedFly)})`);
+    assert(kept.again.sameForm && kept.again.notes === "STILL HERE" && kept.again.fly === "My Own Fly #12", "Log Catch for the water already in the form leaves the draft alone");
+    await page.close();
+  }
+
 } finally {
   for (const context of openContexts) {
     await context.close().catch(() => {});

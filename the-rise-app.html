@@ -9785,6 +9785,13 @@
       // Saved without a repaint so the keyboard stays up; the planner's
       // alert list on Today is now out of date, so it repaints when shown.
       if (activeScreenId() !== "today") dirtyScreens.add("today");
+      // The line under the range says whether this rule can fire. It is
+      // patched in place, like the permission line: an edit that leaves the
+      // minimum above the maximum sends no rule, and must say so now - not
+      // at a repaint the reply to setRules no longer causes.
+      document.querySelectorAll("[data-alert-flow-note]").forEach((note) => {
+        if (note.dataset.alertFlowNote === waterId) note.textContent = alertFlowNote(waterId);
+      });
     }
 
     // A water that is no longer saved keeps no alert.
@@ -9847,6 +9854,13 @@
       return "iOS asks for notification permission the first time you turn an alert on.";
     }
 
+    // Under the flow range: why the rule cannot fire, or how it is checked.
+    function alertFlowNote(waterId) {
+      const rule = alertRuleFor(waterId);
+      if (rule.flow.enabled && !flowRangeValid(rule)) return "Set a minimum below the maximum, or this alert stays off.";
+      return `Read from USGS gauge ${liveSources[waterId]?.usgs || ""} in the background when iOS allows. At most one alert a day, when the flow moves into your range.`;
+    }
+
     function alertRuleSummary(waterId) {
       const rule = alertRuleFor(waterId);
       const parts = [];
@@ -9900,7 +9914,6 @@
       }
       const rule = alertRuleFor(water.id);
       const gauge = liveSources[water.id]?.usgs;
-      const flowWarning = rule.flow.enabled && !flowRangeValid(rule) ? "Set a minimum below the maximum, or this alert stays off." : "";
       return `
         <div class="alert-editor" data-alert-editor="${id}">
           <div class="alert-editor-head">
@@ -9914,7 +9927,7 @@
                 <label>Min cfs<input type="number" inputmode="numeric" min="0" step="1" data-alert-field="flowMin" data-alert-water="${id}" value="${attr(rule.flow.min ?? "")}"></label>
                 <label>Max cfs<input type="number" inputmode="numeric" min="0" step="1" data-alert-field="flowMax" data-alert-water="${id}" value="${attr(rule.flow.max ?? "")}"></label>
               </div>
-              <small>${flowWarning ? esc(flowWarning) : `Read from USGS gauge ${esc(gauge)} in the background when iOS allows. At most one alert a day, when the flow moves into your range.`}</small>
+              <small data-alert-flow-note="${id}">${esc(alertFlowNote(water.id))}</small>
             </div>
           ` : `
             <div class="alert-rule">
@@ -13679,6 +13692,45 @@
       }
     }
 
+    /* renderLog keeps an open new-entry form through repaints so a draft
+       survives them - which also kept it through "Log Catch" on another
+       water: the form still named the first river, and Save wrote the catch,
+       and that river's readings, there. A quick log names its water. A kept
+       form the angler has not touched is dropped, so a fresh one is built
+       for the requested water; one with a draft in it keeps everything typed
+       (notes, length, photo, a fly they entered) and moves to the requested
+       water, taking that water's default fly only if the fly was still the
+       old default. Call before the repaint. */
+    function retargetKeptLogForm(water) {
+      const form = document.querySelector("#logForm");
+      if (!form || form._editingEntry) return;
+      // Closed but not repainted yet: never bring it back.
+      if (!logFormOpen) {
+        form.remove();
+        return;
+      }
+      const select = form.querySelector('select[name="water"]');
+      if (!select || select.value === water.id) return;
+      const touched = [...form.elements].some((field) => {
+        if (field === select) return false;
+        if (field.type === "file") return Boolean(field.files?.length);
+        if (field.tagName === "SELECT") return [...field.options].some((option) => option.selected !== option.defaultSelected);
+        if (field.tagName === "INPUT" || field.tagName === "TEXTAREA") return field.value !== field.defaultValue;
+        return false;
+      });
+      if (!touched) {
+        form.remove();
+        return;
+      }
+      select.value = water.id;
+      const fly = form.querySelector('input[name="fly"]');
+      if (fly && fly.value === fly.defaultValue) {
+        const defaultFly = selectedWaterFly(water) || water.flies[0] || "";
+        fly.defaultValue = defaultFly;
+        fly.value = defaultFly;
+      }
+    }
+
     /* A kept form keeps its draft through a repaint, so an attachment made
        while it is open has to be written into it here rather than into the
        markup that was thrown away. Only a new catch takes an attachment. */
@@ -14219,6 +14271,8 @@
         if (onWaterOpen && tripWater().id !== water.id) endOnWaterSession();
         saveActiveWater(water.id);
         activeWaterFlyByWater[water.id] = liveRecommendedFlies(water)[0];
+        // A draft opened for another water must not be saved as that water.
+        retargetKeptLogForm(water);
         editingLogIndex = null;
         logFormOpen = true;
         logSaveMessage = "";
