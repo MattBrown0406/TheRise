@@ -14869,7 +14869,7 @@
         // form - Return after the fly name saved the catch. It moves on
         // instead ("next" on the keyboard), the last field puts the keyboard
         // away ("done"), and only the Save button saves.
-        if (event.key === "Enter" && event.target instanceof Element
+        if (event.key === "Enter" && !event.isComposing && event.target instanceof Element
           && event.target.matches("#logForm input:not([type=file]):not([type=hidden])")) {
           event.preventDefault();
           advanceLogFormField(event.target);
