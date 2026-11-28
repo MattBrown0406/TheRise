@@ -1832,13 +1832,23 @@ try {
 
     const paged = await page.evaluate(() => {
       activateTab("log");
-      const start = performance.now();
-      for (let run = 0; run < 5; run += 1) renderLog();
-      const pagedMs = (performance.now() - start) / 5;
+      /* The fastest of five, not the mean. One stall while the machine was
+         busy (three browsers running at once) made the mean of five paged
+         renders 65 ms against a usual 10, and "twice as fast" failed with the
+         app unchanged. A stall can only slow a run down, so the fastest run
+         is the one nearest the real cost. */
+      const fastest = () => {
+        let best = Infinity;
+        for (let run = 0; run < 5; run += 1) {
+          const start = performance.now();
+          renderLog();
+          best = Math.min(best, performance.now() - start);
+        }
+        return best;
+      };
+      const pagedMs = fastest();
       logVisibleCount = 500;
-      const unpagedStart = performance.now();
-      for (let run = 0; run < 5; run += 1) renderLog();
-      const unpagedMs = (performance.now() - unpagedStart) / 5;
+      const unpagedMs = fastest();
       logVisibleCount = 40;
       renderLog();
       return {
