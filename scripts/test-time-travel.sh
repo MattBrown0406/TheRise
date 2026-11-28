@@ -45,43 +45,76 @@ for arg in "$@"; do
   esac
 done
 
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 failed=0
 runs=0
 
-# run <label> <suite script> <RISE_TEST_NOW or ""> <TZ or "">
-run() {
-  local label="$1" suite="$2" now="$3" zone="$4"
-  runs=$((runs + 1))
-  if env ${now:+RISE_TEST_NOW="$now"} ${zone:+TZ="$zone"} node "$suite" >"$log" 2>&1; then
-    echo "ok    $label  $(grep -E '^[0-9]+/[0-9]+ checks passed' "$log" | tail -1)"
-  else
-    failed=$((failed + 1))
-    echo "FAIL  $label  $(grep -E '^[0-9]+/[0-9]+ checks passed' "$log" | tail -1)"
-    # A suite that died without a summary line still has to say why.
-    { grep -E '^  FAIL ' "$log" || tail -5 "$log"; } | sed 's/^/        /'
-  fi
+# The behaviour suite takes a few seconds and holds no shared state, so its
+# runs go four at a time; the DOM suite launches a browser and runs alone.
+LOGIC_JOBS="${RISE_TEST_JOBS:-4}"
+
+# queue <label> <suite script> <RISE_TEST_NOW or ""> <TZ or "">
+queued=()
+queue() { queued+=("$1|$2|$3|$4"); }
+
+one() {
+  local index="$1" suite="$2" now="$3" zone="$4"
+  env ${now:+RISE_TEST_NOW="$now"} ${zone:+TZ="$zone"} node "$suite" >"$work/$index.log" 2>&1
+  echo $? >"$work/$index.rc"
+}
+
+# flush <jobs>: runs what is queued, <jobs> at a time, and reports in order.
+flush() {
+  local jobs="$1" index=0 running=0 entry label suite now zone rest
+  for entry in "${queued[@]}"; do
+    label="${entry%%|*}"; rest="${entry#*|}"
+    suite="${rest%%|*}"; rest="${rest#*|}"
+    now="${rest%%|*}"; zone="${rest#*|}"
+    one "$index" "$suite" "$now" "$zone" &
+    index=$((index + 1)); running=$((running + 1))
+    if [ "$running" -ge "$jobs" ]; then wait -n; running=$((running - 1)); fi
+  done
+  wait
+  index=0
+  for entry in "${queued[@]}"; do
+    label="${entry%%|*}"
+    runs=$((runs + 1))
+    summary="$(grep -E '^[0-9]+/[0-9]+ checks passed' "$work/$index.log" | tail -1)"
+    if [ "$(cat "$work/$index.rc" 2>/dev/null)" = "0" ]; then
+      echo "ok    $label  $summary"
+    else
+      failed=$((failed + 1))
+      echo "FAIL  $label  $summary"
+      # A suite that died without a summary line still has to say why.
+      { grep -E '^  FAIL ' "$work/$index.log" || tail -5 "$work/$index.log"; } | sed 's/^/        /'
+    fi
+    index=$((index + 1))
+  done
+  rm -f "$work"/*.log "$work"/*.rc
+  queued=()
 }
 
 echo "Behaviour suite on other dates (scripts/test-app-logic.mjs)"
 for entry in "${DATES[@]}"; do
-  run "${entry#*|}" scripts/test-app-logic.mjs "${entry%%|*}" ""
+  queue "${entry#*|}" scripts/test-app-logic.mjs "${entry%%|*}" ""
 done
 for zone in "${ZONES[@]}"; do
-  run "today, device in $zone" scripts/test-app-logic.mjs "" "$zone"
+  queue "today, device in $zone" scripts/test-app-logic.mjs "" "$zone"
 done
-run "Jan 1 2027 12:05 AM PST, device in Asia/Tokyo" scripts/test-app-logic.mjs "2027-01-01T08:05:00Z" "Asia/Tokyo"
+queue "Jan 1 2027 12:05 AM PST, device in Asia/Tokyo" scripts/test-app-logic.mjs "2027-01-01T08:05:00Z" "Asia/Tokyo"
+flush "$LOGIC_JOBS"
 
 if [ "$with_dom" = 1 ]; then
   echo
   echo "DOM suite on other dates (scripts/test-app-dom.mjs)"
   for now in "${DOM_DATES[@]}"; do
-    run "$now" scripts/test-app-dom.mjs "$now" ""
+    queue "$now" scripts/test-app-dom.mjs "$now" ""
   done
   for zone in "${DOM_ZONES[@]}"; do
-    run "today, device in $zone" scripts/test-app-dom.mjs "" "$zone"
+    queue "today, device in $zone" scripts/test-app-dom.mjs "" "$zone"
   done
+  flush 1
 fi
 
 echo

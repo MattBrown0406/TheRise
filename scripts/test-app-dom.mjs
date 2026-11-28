@@ -93,6 +93,7 @@ const runningAsRoot = process.platform === "linux" && typeof process.getuid === 
 
 let failures = 0;
 let checks = 0;
+let currentGroup = "(before the first group)";
 
 function assert(condition, label) {
   checks += 1;
@@ -105,7 +106,20 @@ function assert(condition, label) {
 }
 
 function group(name) {
+  currentGroup = name;
   console.log(`\n${name}`);
+}
+
+/* An error nothing caught (a null.click() in a page, a navigation timeout)
+   used to end the run with a stack trace and no summary line, which reads as
+   "the suite did not run" to anything that looks for one. It is a failure of
+   the group it happened in: counted, printed, and the run still ends with
+   "N/M checks passed" and a non-zero exit. */
+function failUncaught(error) {
+  checks += 1;
+  failures += 1;
+  console.log(`  FAIL uncaught error in "${currentGroup}" - the rest of the suite did not run`);
+  console.log(String(error?.stack || error).split("\n").map((line) => `       ${line}`).join("\n"));
 }
 
 /* ------------------------------------------------------------------ */
@@ -119,6 +133,26 @@ function group(name) {
  *  - a request log, so the sync's network volume can be asserted on
  */
 const instrumentation = `
+  // seedLogs() hands the journal over here: written before any app code of the
+  // new document runs, and after the old document can no longer write.
+  try {
+    const seed = sessionStorage.getItem("__riseSeedLogs");
+    if (seed !== null) {
+      localStorage.setItem("riseLogs", seed);
+      sessionStorage.removeItem("__riseSeedLogs");
+    }
+  } catch (error) {}
+  /* For tests that hold a box to a size. A screen that has just become active
+     is 0.22 s into riseIn, and a box read mid-animation came back
+     43.9998779pt tall against a 44pt minimum. This stops animation and
+     transitions for the rest of the page's life; it sets no size or layout. */
+  window.__measureAtRest = function () {
+    if (document.querySelector("style[data-test-at-rest]")) return;
+    const still = document.createElement("style");
+    still.dataset.testAtRest = "";
+    still.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
+    document.head.appendChild(still);
+  };
   window.__listeners = [];
   const realAdd = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, handler, options) {
@@ -194,7 +228,7 @@ const dailyForecastFixture = `
    file:// pages share one localStorage origin, so tests used to inherit each
    other's journal and water cache. That made a fresh-install test impossible
    to write - which is exactly why the fresh-install path was never tested. */
-const openContexts = [];
+const openContexts = new Set();
 
 /* A test whose expected text depends on the calendar says what day it is:
    `now` gives that page its own clock, starting at that instant and running on
@@ -203,11 +237,29 @@ const openContexts = [];
 const JUNE_MORNING = "2026-06-21T17:00:00Z"; // Jun 21, 2026, 10:00 AM PDT - full fly lists, every season open
 const NOVEMBER_2026 = "2026-11-18T18:00:00Z"; // Nov 18, 2026, 10:00 AM PST - the bundled booklet's own year
 
-async function openApp(browser, { fetchPlan, viewport, url, before, now } = {}) {
+async function openApp(browser, { fetchPlan, viewport, url, before, now, logs } = {}) {
   const context = await browser.createBrowserContext();
-  openContexts.push(context);
+  openContexts.add(context);
   const page = await context.newPage();
+  /* Closing a page closes its context. Every block ends with page.close(),
+     and the ~100 contexts behind those pages used to stay open, each with its
+     own storage partition and renderer bookkeeping, until the suite ended. */
+  page.close = async () => {
+    openContexts.delete(context);
+    await context.close().catch(() => {});
+  };
   await page.setViewport(viewport || { width: 430, height: 932 });
+  // `logs`: a journal that is already there at first launch, with no reload.
+  // Once per tab, so a test that reloads sees what the app wrote, not the seed.
+  if (logs) {
+    await page.evaluateOnNewDocument((seed) => {
+      try {
+        if (sessionStorage.getItem("__riseSeeded")) return;
+        sessionStorage.setItem("__riseSeeded", "1");
+        localStorage.setItem("riseLogs", seed);
+      } catch (error) {}
+    }, JSON.stringify(logs));
+  }
   if (now) await page.evaluateOnNewDocument(pageClockScript(now, realNowMs()));
   else if (testNow) await page.evaluateOnNewDocument(pageClockScript(testNow));
   await page.evaluateOnNewDocument(instrumentation);
@@ -224,13 +276,26 @@ async function openApp(browser, { fetchPlan, viewport, url, before, now } = {}) 
   return page;
 }
 
+/* Replaces the journal and reloads. The seed used to be written to
+   localStorage and the page reloaded, and under load the reloaded app sometimes
+   came up without it; the test then died on document.querySelector(...).click()
+   of a card that was not there. The seed is now handed over through
+   sessionStorage and written by the instrumentation at the start of the new
+   document, and the journal the app actually loaded is checked - once more,
+   then a clear error - before the test goes on. */
 async function seedLogs(page, entries) {
-  await page.evaluate((seed) => {
-    localStorage.setItem("riseLogs", JSON.stringify(seed));
-    window.__reload = true;
-  }, entries);
-  await page.reload({ waitUntil: "load" });
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+  let seen = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await page.evaluate((seed) => {
+      sessionStorage.setItem("__riseSeedLogs", seed);
+      localStorage.setItem("riseLogs", seed);
+    }, JSON.stringify(entries));
+    await page.reload({ waitUntil: "load" });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+    seen = await page.evaluate(() => getLogs().length);
+    if (seen === entries.length) return;
+  }
+  throw new Error(`seedLogs: seeded ${entries.length} journal entries but the app loaded ${seen} after two reloads`);
 }
 
 function sampleEntryFor(index) {
@@ -1147,6 +1212,7 @@ try {
   {
     const page = await openApp(browser);
     const result = await page.evaluate(async () => {
+      window.__measureAtRest();
       proAccessActive = true;
       renderAll();
       activateTab("today");
@@ -1556,6 +1622,8 @@ try {
     for (const width of [320, 390, 430, 768]) {
       const page = await openApp(browser, { viewport: { width, height: 900 } });
       const small = await page.evaluate(() => {
+        // Measured at rest, not part-way through riseIn (see __measureAtRest).
+        window.__measureAtRest();
         // Pro on, so the gated panels and their controls are measured too.
         proAccessActive = true;
         // Snap a bug only shows its questions, results and the log form's
@@ -2775,6 +2843,7 @@ try {
   for (const width of [320, 390]) {
     const page = await openApp(browser, { before: dailyForecastFixture, viewport: { width, height: 844 } });
     const result = await page.evaluate(async () => {
+      window.__measureAtRest();
       window.__fetchPlan = { mode: "online", body: "" };
       toggleSavedWater("crooked");
       toggleSavedWater("hosmer");
@@ -4391,7 +4460,10 @@ try {
     await page.close();
   }
 
+} catch (error) {
+  failUncaught(error);
 } finally {
+  // Only what a block that threw left behind: page.close() closes the rest.
   for (const context of openContexts) {
     await context.close().catch(() => {});
   }
