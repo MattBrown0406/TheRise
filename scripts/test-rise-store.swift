@@ -187,6 +187,54 @@ assert(RiseAlerts.usgsURL(site: "14103000")?.absoluteString == "https://waterser
        "the request is the public USGS instantaneous-values URL")
 assert(RiseAlerts.usgsURL(site: "bad") == nil, "an invalid site never becomes a URL")
 
+group("One USGS request covers every alert gauge")
+assert(RiseAlerts.usgsURL(sites: ["14103000", "14091500"])?.absoluteString == "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000,14091500&parameterCd=00060&siteStatus=all",
+       "the gauges go out as one comma-separated list")
+assert(RiseAlerts.usgsURL(sites: ["14103000", "bad", "14103000", "14080500&sites=1", "14080500"])?.absoluteString == "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000,14080500&parameterCd=00060&siteStatus=all",
+       "an invalid or repeated site is left out")
+let noSites: [String] = []
+assert(RiseAlerts.usgsURL(sites: noSites) == nil && RiseAlerts.usgsURL(sites: ["bad", ""]) == nil, "with no valid site there is no request")
+let manySites: [String] = (0..<120).map { "\(14000000 + $0)" }
+let manySitesURL: String = RiseAlerts.usgsURL(sites: manySites)?.absoluteString ?? ""
+assert(manySitesURL.contains("sites=14000000,") && manySitesURL.contains(",14000099&") && !manySitesURL.contains("14000100"), "never more gauges than USGS takes in one request")
+func gaugeSeries(site: String?, name: String? = nil, code: String = "00060", value: String, dateTime: String) -> String {
+    var head = ""
+    if let site = site {
+        head += #""sourceInfo":{"siteName":"A GAUGE","siteCode":[{"value":"\#(site)","network":"NWIS","agencyCode":"USGS"}]},"#
+    }
+    if let name = name {
+        head += #""name":"\#(name)","#
+    }
+    let body = #""variable":{"variableCode":[{"value":"\#(code)"}],"noDataValue":-999999.0},"values":[{"value":[{"value":"\#(value)","dateTime":"\#(dateTime)"}]}]"#
+    return "{" + head + body + "}"
+}
+func gaugesBody(_ series: [String]) -> Data {
+    let json = #"{"value":{"timeSeries":["# + series.joined(separator: ",") + "]}}"
+    return json.data(using: .utf8)!
+}
+let gaugeTime = "2026-11-18T11:45:00.000-08:00"
+let severalGauges = RiseAlerts.parseUsgsFlows(gaugesBody([
+    gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime),
+    gaugeSeries(site: "14091500", code: "00010", value: "9.5", dateTime: gaugeTime),
+    gaugeSeries(site: "14091500", value: "1310", dateTime: gaugeTime),
+    gaugeSeries(site: "14080500", value: "-999999", dateTime: gaugeTime),
+    gaugeSeries(site: "14076500", value: "850", dateTime: "2026-11-18T01:00:00.000-08:00"),
+    gaugeSeries(site: nil, name: "USGS:14092500:00060:00000", value: "5020", dateTime: gaugeTime),
+    gaugeSeries(site: nil, value: "77", dateTime: gaugeTime),
+    gaugeSeries(site: "14103000", value: "9999", dateTime: gaugeTime)
+]), now: usgsNow)
+assert(severalGauges["14103000"]?.cfs == 4160 && severalGauges["14091500"]?.cfs == 1310, "each gauge gets its own reading, whatever order the series come in")
+assert(severalGauges["14103000"]?.observedAt == pacificDate(gaugeTime), "with the time USGS measured it")
+assert(severalGauges["14080500"] == nil, "a gauge reporting no data has no reading")
+assert(severalGauges["14076500"] == nil, "nor has one whose last value is eleven hours old")
+assert(severalGauges["14092500"]?.cfs == 5020, "a series that names its gauge only in its name is still read")
+assert(severalGauges.count == 3, "a series that does not say which gauge it is from is never guessed at (\(severalGauges.keys.sorted()))")
+let oneGauge = RiseAlerts.parseUsgsFlows(gaugesBody([gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime)]), now: usgsNow)
+assert(oneGauge.count == 1 && oneGauge["14103000"]?.cfs == 4160, "one gauge reads the same way")
+assert(RiseAlerts.parseUsgsFlow(gaugesBody([gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime)]), now: usgsNow)?.cfs == 4160, "and the single-gauge reader agrees on the same body")
+assert(RiseAlerts.parseUsgsFlows("not json".data(using: .utf8)!, now: usgsNow).isEmpty, "a garbage body is no reading for any gauge")
+assert(RiseAlerts.parseUsgsFlows(#"{"value":{"timeSeries":[]}}"#.data(using: .utf8)!, now: usgsNow).isEmpty, "nor is an empty series")
+
 group("Flow alerts fire on entering the range, at most once a day")
 let range = RiseFlowRule(min: 3500, max: 5000)
 let morning = pacificDate("2026-11-18T08:00:00.000-08:00")

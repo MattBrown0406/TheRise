@@ -240,6 +240,23 @@ enum RiseAlerts {
         return URL(string: "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=\(site)&parameterCd=00060&siteStatus=all")
     }
 
+    /// USGS answers at most this many sites in one request.
+    static let maxSitesPerRequest = 100
+
+    /// One request for every gauge: `sites` takes a comma-separated list.
+    /// An invalid or repeated site is left out; nil when none is left.
+    static func usgsURL(sites: [String]) -> URL? {
+        var unique: [String] = []
+        for site in sites {
+            guard isValidSiteId(site), !unique.contains(site) else { continue }
+            unique.append(site)
+            if unique.count >= maxSitesPerRequest { break }
+        }
+        guard !unique.isEmpty else { return nil }
+        let list = unique.joined(separator: ",")
+        return URL(string: "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=\(list)&parameterCd=00060&siteStatus=all")
+    }
+
     static func parseUsgsDate(_ text: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -249,10 +266,50 @@ enum RiseAlerts {
         return plain.date(from: text)
     }
 
+    /// The current discharge reading in one timeSeries entry, or nil when
+    /// there is no current measurement. An iced or retired sensor reports
+    /// the no-data value, and siteStatus=all returns a sensor's last value
+    /// however old it is; neither is the flow now.
+    private static func flowReading(inSeries entry: [String: Any], now: Date) -> RiseFlowReading? {
+        guard let variable = entry["variable"] as? [String: Any],
+              let codes = variable["variableCode"] as? [[String: Any]],
+              (codes.first?["value"] as? String) == "00060",
+              let blocks = entry["values"] as? [[String: Any]],
+              let points = blocks.first?["value"] as? [[String: Any]],
+              let latest = points.last,
+              let cfs = number(latest["value"]),
+              let stamp = latest["dateTime"] as? String,
+              let observedAt = parseUsgsDate(stamp) else {
+            return nil
+        }
+        let noData = number(variable["noDataValue"]) ?? -999_999
+        if cfs == noData || cfs < 0 { return nil }
+        let ageHours = now.timeIntervalSince(observedAt) / 3600
+        if ageHours > maxReadingAgeHours || ageHours < -1 { return nil }
+        return RiseFlowReading(cfs: cfs, observedAt: observedAt)
+    }
+
+    /// The gauge a timeSeries entry belongs to: sourceInfo.siteCode[0].value,
+    /// or failing that the second part of its name
+    /// ("USGS:14103000:00060:00000"). nil when neither is a site number.
+    private static func siteCode(ofSeries entry: [String: Any]) -> String? {
+        if let info = entry["sourceInfo"] as? [String: Any],
+           let codes = info["siteCode"] as? [[String: Any]],
+           let code = codes.first?["value"] as? String,
+           isValidSiteId(code) {
+            return code
+        }
+        if let name = entry["name"] as? String {
+            let parts = name.components(separatedBy: ":")
+            if parts.count >= 2, isValidSiteId(parts[1]) {
+                return parts[1]
+            }
+        }
+        return nil
+    }
+
     /// The latest discharge reading in a USGS instantaneous-values response,
-    /// or nil when there is no current measurement. An iced or retired sensor
-    /// reports the no-data value, and siteStatus=all returns a sensor's last
-    /// value however old it is; neither is the flow now.
+    /// or nil when there is no current measurement (see flowReading).
     static func parseUsgsFlow(_ data: Data, now: Date = Date()) -> RiseFlowReading? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = root["value"] as? [String: Any],
@@ -260,24 +317,32 @@ enum RiseAlerts {
             return nil
         }
         for entry in series {
-            guard let variable = entry["variable"] as? [String: Any],
-                  let codes = variable["variableCode"] as? [[String: Any]],
-                  (codes.first?["value"] as? String) == "00060",
-                  let blocks = entry["values"] as? [[String: Any]],
-                  let points = blocks.first?["value"] as? [[String: Any]],
-                  let latest = points.last,
-                  let cfs = number(latest["value"]),
-                  let stamp = latest["dateTime"] as? String,
-                  let observedAt = parseUsgsDate(stamp) else {
-                continue
+            if let reading = flowReading(inSeries: entry, now: now) {
+                return reading
             }
-            let noData = number(variable["noDataValue"]) ?? -999_999
-            if cfs == noData || cfs < 0 { continue }
-            let ageHours = now.timeIntervalSince(observedAt) / 3600
-            if ageHours > maxReadingAgeHours || ageHours < -1 { continue }
-            return RiseFlowReading(cfs: cfs, observedAt: observedAt)
         }
         return nil
+    }
+
+    /// Every gauge's latest discharge reading in a response for several
+    /// sites (usgsURL(sites:)), keyed by site number. A gauge with no current
+    /// measurement - by the same rules as parseUsgsFlow - has no entry, and a
+    /// series that does not say which gauge it is from is never guessed at.
+    static func parseUsgsFlows(_ data: Data, now: Date = Date()) -> [String: RiseFlowReading] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = root["value"] as? [String: Any],
+              let series = value["timeSeries"] as? [[String: Any]] else {
+            return [:]
+        }
+        var readings: [String: RiseFlowReading] = [:]
+        for entry in series {
+            guard let site = siteCode(ofSeries: entry), readings[site] == nil,
+                  let reading = flowReading(inSeries: entry, now: now) else {
+                continue
+            }
+            readings[site] = reading
+        }
+        return readings
     }
 
     // MARK: Decisions
