@@ -36,6 +36,7 @@ APP_LOGIC_TESTS = ROOT / "scripts/test-app-logic.mjs"
 APP_DOM_TESTS = ROOT / "scripts/test-app-dom.mjs"
 TIME_TRAVEL_TESTS = ROOT / "scripts/test-time-travel.sh"
 STORE_TESTS = ROOT / "scripts/test-rise-store.sh"
+LAUNCH_TESTS = ROOT / "scripts/test-native-launch.py"
 STORE_SWIFT = ROOT / "ios/TheRise/TheRise/RiseStore.swift"
 
 PRIVACY_URL = "https://mattbrown0406.github.io/TheRise/privacy.html"
@@ -162,14 +163,57 @@ def main() -> int:
 
     with PLIST.open("rb") as handle:
         plist = plistlib.load(handle)
+    # A purpose string has to name every use. "The camera only when you choose
+    # to add a catch photo" was true until Snap a bug opened the camera too,
+    # and "only when you ask to rank nearby waters" until "Which water am I
+    # on?" asked for a fix; a string that says "only" and is wrong is a 5.1.1
+    # rejection. Each use below is looked for in the app first, so the rule
+    # follows the features rather than a list of words.
+    #   key: (word the string must contain, [(evidence in the app, phrase the string must contain, what it is)])
     required_usage_descriptions = {
-        "NSCameraUsageDescription": "camera",
-        "NSPhotoLibraryUsageDescription": "photo",
-        "NSLocationWhenInUseUsageDescription": "location",
+        "NSCameraUsageDescription": ("camera", [
+            ('<input name="photo" type="file" accept="image/*">', "catch", "a catch photo"),
+            ('capture="environment" data-snap-photo', "snap a bug", "Snap a bug"),
+        ]),
+        "NSPhotoLibraryUsageDescription": ("library", [
+            ('<input name="photo" type="file" accept="image/*">', "catch", "a catch photo"),
+            ("Choose a bug photo from your library", "snap a bug", "Snap a bug"),
+        ]),
+        "NSLocationWhenInUseUsageDescription": ("location", [
+            ("data-use-location", "use location", "Use Location, to rank nearby waters"),
+            ("Which water am I on?", "which water am i on", '"Which water am I on?"'),
+        ]),
     }
-    for key, word in required_usage_descriptions.items():
+    for key, (word, uses) in required_usage_descriptions.items():
         value = plist.get(key)
         require(isinstance(value, str) and word in value.lower(), f"missing or invalid {key}")
+        require(
+            re.search(r"\bonly\b", value, re.IGNORECASE) is None,
+            f"{key} says \"only\"; say what the app uses it for, every use, and leave the promise out",
+        )
+        for evidence, phrase, what in uses:
+            require(evidence in web, f"the app no longer has the feature {key} is checked against ({what}); update this rule")
+            require(phrase in value.lower(), f"{key} does not mention {what}, which uses it: \"{value}\"")
+
+    # The privacy policy has to cover what the app does with a camera, a
+    # location and the network in the background - and may not describe the
+    # Watch app as part of a build it is not in.
+    privacy_page = re.sub(r"\s+", " ", (ROOT / "docs/privacy.html").read_text(encoding="utf-8"))
+    for evidence, phrase, what in (
+        ('capture="environment" data-snap-photo', "Snap a bug", "Snap a bug photos"),
+        ("Which water am I on?", "Which water am I on?", 'the "Which water am I on?" location fix'),
+        ("LOCATION_EXPIRY_HOURS", "saved on your device", "the location kept on the device"),
+        ('postAlertsMessage({ action: "setRules"', "while the app is closed", "the background USGS read for flow alerts"),
+    ):
+        require(evidence in web, f"the app no longer has the feature the privacy policy is checked against ({what}); update this rule")
+        require(phrase in privacy_page, f"docs/privacy.html does not cover {what}")
+    if "Apple Watch" in privacy_page and not re.search(
+        r"SDKROOT = watchos|WATCHOS_DEPLOYMENT_TARGET|product-type\.application\.watchapp", PROJECT.read_text(encoding="utf-8")
+    ):
+        require(
+            "when the Apple Watch app is installed" in privacy_page,
+            "docs/privacy.html describes the Apple Watch app as if it shipped; the Watch target is not in the project yet",
+        )
 
     # The catch form's own input. `type="file"` anywhere used to satisfy this,
     # and Snap a bug has two file inputs of its own.
@@ -565,9 +609,18 @@ def main() -> int:
         watch_plist.get("WKCompanionAppBundleIdentifier") == "com.mattbrown.therise",
         "the Watch app does not name the iPhone app as its companion",
     )
+    watch_location_purpose = str(watch_plist.get("NSLocationWhenInUseUsageDescription", ""))
     require(
-        "location" in str(watch_plist.get("NSLocationWhenInUseUsageDescription", "")).lower(),
-        "the Watch app asks for location without a usage description",
+        "location" in watch_location_purpose.lower() and "which water am i on" in watch_location_purpose.lower(),
+        "the Watch app asks for location without a usage description that names \"Which water am I on?\"",
+    )
+    # The Watch string does say "only", and may while it is true: one caller.
+    watch_model_swift = (watch_dir / "RiseWatchModel.swift").read_text(encoding="utf-8")
+    watch_sources = "".join(path.read_text(encoding="utf-8") for path in sorted(watch_dir.glob("*.swift")))
+    require(
+        re.search(r"\bonly\b", watch_location_purpose, re.IGNORECASE) is None
+        or (watch_sources.count("locator.currentLocation()") == 1 and "func locate() async {" in watch_model_swift),
+        "the Watch app's location purpose string says \"only\" but location is now read in more than one place",
     )
     require((ROOT / "docs/watch-app.md").is_file(), "docs/watch-app.md, the Xcode steps for the Watch target, is missing")
     require(
@@ -1447,6 +1500,23 @@ def main() -> int:
     require(dom_result.returncode == 0, "real-DOM tests failed")
     dom_summary = dom_result.stdout.strip().splitlines()[-1] if dom_result.stdout.strip() else "no output"
 
+    # The launch contract: the scene delegate the plist names exists and owns
+    # the window, and the purpose strings are present. Plain Python over the
+    # plist and AppDelegate.swift, so it runs anywhere - and it was run by
+    # nothing: not npm test, not this check.
+    require(LAUNCH_TESTS.is_file(), "launch-contract checks are missing")
+    launch_result = subprocess.run(
+        [sys.executable, str(LAUNCH_TESTS)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    if launch_result.returncode != 0:
+        sys.stdout.write(launch_result.stdout)
+        sys.stderr.write(launch_result.stderr)
+    require(launch_result.returncode == 0, "launch-contract checks failed")
+    launch_summary = launch_result.stdout.strip().splitlines()[-1] if launch_result.stdout.strip() else "no output"
+
     require(STORE_TESTS.is_file(), "native storage tests are missing")
     store_result = subprocess.run(
         ["bash", str(STORE_TESTS)],
@@ -1466,6 +1536,14 @@ def main() -> int:
         not native_skipped or args.skip_native,
         "native storage tests did not run (no swiftc); run on a Mac, or pass --skip-native to accept that",
     )
+
+    # `npm test` runs every suite this check runs, through one script that
+    # ends by saying which of them did not run.
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    test_all = (ROOT / "scripts/test-all.sh").read_text(encoding="utf-8") if (ROOT / "scripts/test-all.sh").is_file() else ""
+    require(package.get("scripts", {}).get("test") == "bash scripts/test-all.sh", "npm test no longer runs scripts/test-all.sh")
+    for script in (APP_LOGIC_TESTS, TIME_TRAVEL_TESTS, APP_DOM_TESTS, LAUNCH_TESTS, STORE_TESTS):
+        require(f"scripts/{script.name}" in test_all, f"npm test does not run scripts/{script.name}")
 
     if args.online:
         check_online(PRIVACY_URL)
@@ -1517,8 +1595,9 @@ def main() -> int:
     print(f"PASS: app behaviour tests ({logic_summary})")
     print(f"PASS: app behaviour tests on other dates and in other time zones ({travel_summary})")
     print(f"PASS: real-DOM tests ({dom_summary})")
+    print(f"PASS: launch-contract checks ({launch_summary})")
     if native_skipped:
-        print(f"SKIPPED: native storage tests ({store_summary}) - not verified")
+        print(f"SKIPPED: native storage tests ({store_summary}) - NOT verified; run scripts/test-rise-store.sh on a Mac before submitting")
     else:
         print(f"PASS: native storage tests ({store_summary})")
     if args.online:

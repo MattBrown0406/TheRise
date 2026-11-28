@@ -4460,6 +4460,142 @@ try {
     await page.close();
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Test quality (round 3, batch 3). Behaviour that could be broken in
+     the app with both suites green.                                   */
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): two taps on Save while the photo is still being read write one catch");
+
+  {
+    /* The older double-tap test dispatches two submits with no photo and
+       counts entries. Removing the save guard leaves it green - and leaves the
+       count at one here too, because writeLogEntry drops a continuation whose
+       form has gone. What the guard is for is the work in between: without it
+       the second tap decodes the photo again and has the container write a
+       second copy, which is deleted a moment later if all goes well and
+       orphaned if it does not. So the container is here, answering slowly,
+       and what it was asked to do is counted. */
+    const page = await openApp(browser);
+    const saved = await page.evaluate(async () => {
+      const sent = [];
+      window.webkit = { messageHandlers: { riseStore: { postMessage(payload) {
+        sent.push(payload.action);
+        if (payload.action === "savePhoto") setTimeout(() => window.risePhotoSaveResult({ id: payload.id, ok: true }), 200);
+      } } } };
+      activateTab("log");
+      document.querySelector("[data-new-log]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const form = document.querySelector("#logForm");
+      form.querySelector("[name=fly]").value = "X-Caddis #16";
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 480;
+      canvas.getContext("2d").fillRect(0, 0, 640, 480);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "fish.png", { type: "image/png" }));
+      form.querySelector("[name=photo]").files = transfer.files;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      const afterFirstTap = { logged: getLogs().length, inFlight: logSaveInFlight, disabled: form.querySelector("button[type=submit]").disabled };
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      for (let tries = 0; tries < 100 && (logSaveInFlight || !getLogs().length); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      await new Promise((done) => setTimeout(done, 300));
+      const logs = getLogs();
+      return {
+        afterFirstTap, count: logs.length, withPhoto: logs.filter((entry) => entry.photoId).length, flies: logs.map((entry) => entry.fly),
+        photoWrites: sent.filter((action) => action === "savePhoto").length,
+        photoDeletes: sent.filter((action) => action === "deletePhoto").length,
+        message: logSaveMessage
+      };
+    });
+    assert(saved.afterFirstTap.logged === 0 && saved.afterFirstTap.inFlight === true && saved.afterFirstTap.disabled,
+      `the first tap is still reading the photo when the second one lands (logged ${saved.afterFirstTap.logged}, in flight ${saved.afterFirstTap.inFlight})`);
+    assert(saved.count === 1 && saved.withPhoto === 1, `two taps on Save write one catch, with its photo (${saved.count}: ${saved.flies.join(", ")})`);
+    assert(saved.photoWrites === 1 && saved.photoDeletes === 0 && saved.message === "",
+      `and the second tap does nothing at all: one photo written to the container, none written and thrown away (${saved.photoWrites} written, ${saved.photoDeletes} deleted, message "${saved.message}")`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): a free user who taps \"Why this rating?\" gets the lock, not the breakdown");
+
+  {
+    const page = await openApp(browser);
+    const result = await page.evaluate(async () => {
+      activateTab("today");
+      await new Promise((done) => requestAnimationFrame(done));
+      document.querySelector("#today [data-score-breakdown]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const panel = document.querySelector("#today .score-breakdown-panel");
+      const free = {
+        pro: proAccessActive,
+        lock: Boolean(panel?.querySelector(".pro-lock")),
+        rows: panel ? panel.querySelectorAll(".score-breakdown-row").length : -1,
+        text: panel?.textContent.replace(/\s+/g, " ").trim() || ""
+      };
+      panel?.querySelector('[data-tab-jump="pro"]')?.click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const landed = activeScreenId();
+      // The same tap for a subscriber.
+      proAccessActive = true;
+      scoreBreakdownOpen = true;
+      renderEverything();
+      activateTab("today");
+      const paid = document.querySelector("#today .score-breakdown-panel");
+      return { free, landed, paidRows: paid ? paid.querySelectorAll(".score-breakdown-row").length : -1, paidLock: Boolean(paid?.querySelector(".pro-lock")) };
+    });
+    assert(result.free.pro === false && result.free.lock && result.free.rows === 0,
+      `without Pro the panel is the lock, with none of the breakdown's rows (${result.free.rows} rows: ${result.free.text.slice(0, 50)})`);
+    assert(!/Time of day|of window|cfs/.test(result.free.text), "and none of its numbers");
+    assert(result.landed === "pro", `its button goes to the Pro screen (${result.landed})`);
+    assert(result.paidRows >= 4 && !result.paidLock, `with Pro the same panel is the breakdown (${result.paidRows} rows)`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): every field of a real journal card is escaped, not only the note");
+
+  {
+    // Markup in every text field of a real entry - and a legacy entry with no
+    // loggedAt, whose stored date string is printed as it stands. Each field
+    // carries an element with its own id, so one that reaches innerHTML
+    // unescaped is a node that can be counted and named.
+    const hostile = (field) => `<b id="x-${field}" onclick="window.__xss = '${field}'">${field}</b><img src=x onerror="window.__xss = '${field}'">`;
+    const page = await openApp(browser, { logs: [
+      sampleEntry({ fish: hostile("fish"), waterName: hostile("water"), fly: hostile("fly"), length: hostile("length"), time: hostile("time"), notes: hostile("notes") }),
+      sampleEntry({ loggedAt: "", date: hostile("date"), notes: "legacy entry" })
+    ] });
+    const result = await page.evaluate(async () => {
+      activateTab("log");
+      await new Promise((done) => setTimeout(done, 150));
+      const cards = [...document.querySelectorAll("#log .catch-card:not(.example-card)")];
+      const text = cards.map((card) => card.textContent).join("\n");
+      const fields = ["fish", "water", "fly", "length", "time", "notes", "date"];
+      // Everywhere else the journal is shown: Today, Waters, Trip, Bugs.
+      proAccessActive = true;
+      renderEverything();
+      for (const tab of ["today", "waters", "trip", "bugs", "log"]) activateTab(tab);
+      await new Promise((done) => setTimeout(done, 150));
+      return {
+        loaded: getLogs().length,
+        cards: cards.length,
+        parsedInCards: fields.filter((field) => cards.some((card) => card.querySelector(`#x-${field}`))),
+        shownAsText: fields.filter((field) => text.includes(`<b id="x-${field}"`)),
+        parsedAnywhere: [...document.querySelectorAll('[id^="x-"]')].map((node) => `${node.id} in #${node.closest(".view")?.id || "?"}`),
+        brokenImages: document.querySelectorAll('img[src="x"]').length,
+        xss: window.__xss || null
+      };
+    });
+    assert(result.loaded === 2 && result.cards === 2, `both seeded catches are in the journal (${result.loaded} loaded, ${result.cards} cards)`);
+    assert(result.parsedInCards.length === 0, `no field of a journal card is parsed as markup (parsed: ${result.parsedInCards.join(", ") || "none"})`);
+    assert(result.shownAsText.join() === "fish,water,fly,length,time,notes,date", `species, water, fly, length, time, note and a legacy date are all shown as the text they are (${result.shownAsText.join(", ")})`);
+    assert(result.parsedAnywhere.length === 0 && result.brokenImages === 0 && result.xss === null,
+      `and nothing typed into a catch becomes an element on any other screen (${result.parsedAnywhere.join(", ") || "none"}; ran: ${result.xss})`);
+    await page.close();
+  }
+
 } catch (error) {
   failUncaught(error);
 } finally {

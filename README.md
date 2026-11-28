@@ -38,12 +38,19 @@ Expected URLs after GitHub Pages is enabled:
 
 ## Tests
 
-No suite needs Xcode, a simulator, or a device. Run all three:
+No suite needs Xcode, a simulator, or a device. Run them all:
 
 ```bash
 npm install   # once, for the browser driver the DOM suite uses
 npm test
 ```
+
+`npm test` is `scripts/test-all.sh`: the behaviour suite, the behaviour suite
+on other dates, the DOM suite, the launch-contract checks and the native tests,
+with one line per suite at the end. A suite that could not run on this machine
+is on that list as `SKIPPED ... NOT verified`, and without a Swift toolchain the
+last line reads `native tests SKIPPED (no swiftc)`. A skip does not fail the
+run; it is not a pass either.
 
 App behaviour, run against a stub DOM — scoring, seasonality, data provenance,
 catch-log durability, escaping, report parsing:
@@ -111,6 +118,48 @@ BackgroundTasks and WatchConnectivity halves:
 scripts/test-rise-store.sh
 ```
 
+The launch contract, checked with plain Python over `Info.plist` and
+`AppDelegate.swift`: the scene delegate the plist names is the one the code
+defines, the window is attached to the connecting scene and not to
+`UIScreen.main`, and the camera, photo-library and location purpose strings are
+present. It is not a substitute for launching the app on a simulator or a
+device; it catches the plist and the code drifting apart before that. With
+`--app-bundle` it checks a built `.app` (the resolved delegate class name and
+the bundled HTML), and with `--baseline-ref` it reads another commit without
+changing the checkout:
+
+```bash
+python3 scripts/test-native-launch.py
+python3 scripts/test-native-launch.py --app-bundle path/to/The\ Rise.app
+```
+
+### Writing a test that can fail
+
+Both suites had assertions that could not: one read `localStorage` after
+clearing it and fell back to its own fixture, several matched a comment or a
+function's own definition in the source, and `!regex.test(markup.match(...)?.[0]
+|| "")` passed on the empty string when the markup it looked for had gone.
+
+- Assert on what the app did - the markup it rendered, the entry it stored, the
+  message it posted - not on what its source says. A source regex is satisfied
+  by a comment.
+- Check the thing you are about to search exists before asserting what is not
+  in it.
+- A window or an interval is asserted by its delay and exercised by calling its
+  callback (`withCapturedTimers` in the behaviour suite). Nothing waits eight
+  seconds to see what happens after eight seconds, and nothing else can run in
+  the wait.
+- Every group in the behaviour suite starts from the state the app launched in
+  (`keepState`): selection, saved waters, caches, readings, localStorage and
+  the clock pins are put back at each `group()`. Anything else a group sets
+  (Pro access, an open form, a stubbed fetch) it restores itself.
+- In the DOM suite `page.close()` closes the page's browser context, a seeded
+  journal is checked after the reload (`seedLogs`), `openApp(browser, { logs })`
+  starts with a journal and no reload, and an uncaught error is a counted
+  failure: the run always ends with `N/M checks passed` and a non-zero exit.
+- Prove a new test by breaking the app: remove the guard, change the constant,
+  drop the `esc()`, and watch the test fail.
+
 ## App Store release checks
 
 Run the deterministic pre-build checks, including live legal-link validation:
@@ -119,8 +168,8 @@ Run the deterministic pre-build checks, including live legal-link validation:
 python3 scripts/verify-release-readiness.py --online
 ```
 
-The release checks run all three test suites. Without a Swift toolchain the
-native storage tests cannot run; the release check then fails rather than
+The release checks run every suite `npm test` runs. Without a Swift toolchain
+the native storage tests cannot run; the release check then fails rather than
 reporting them as passed. On Linux, accept that explicitly — the native suite is
 then unverified and must be run on a Mac before submission:
 
@@ -307,8 +356,10 @@ those confirmed answers are scored.
 `esc()` escapes text between tags, `attr()` escapes a value inside a quoted
 attribute, and `safeText()` sanitizes text arriving off the network where it
 enters the app. Everything the user typed and everything a remote body sent goes
-through one of them before it reaches `innerHTML`. The release checks name the
-catch-log fields specifically.
+through one of them before it reaches `innerHTML`. The release checks read the
+real journal card's template in `renderLog` and name its fields - species,
+water, fly, length, note, date and time - and the DOM suite seeds markup into
+every one of them and counts the elements it creates.
 
 ## Local reports
 
@@ -628,14 +679,31 @@ contract and the device test checklist. None of the Swift has been compiled.
 ## What Pro unlocks
 
 `proAccessActive` gates flow history, the rating breakdown, the staged fish
-plan, and the hatch ID assistant. The paywall copy, the App Store description,
-and the subscription product descriptions must not claim anything beyond what is
-gated. The week planner and alerts for saved waters are free, so the release
-checks fail on the word "alert" in the store description or a subscription
-description, and on any mention of alerts or the planner in `PRO_FEATURES`.
+plan, and the hatch ID assistant with Snap a bug. The release checks read each
+of those five panel functions for its own gate; counting gates anywhere let one
+be removed. The paywall copy, the App Store description, and the subscription
+product descriptions must not claim anything beyond what is gated. The week
+planner and alerts for saved waters are free, so the release checks fail on any
+mention of alerts or the planner in `PRO_FEATURES`.
+
+What the listing may not say is one list, `UNDELIVERED_CLAIMS` in
+`scripts/verify-release-readiness.py`, checked against the description, any
+promotional text, subtitle or keywords file beside it, and every subscription's
+name and description: alerts (free, so not a selling point), push (there is no
+server), AI, recognition (Snap a bug is photo-assisted), radar, and guide or
+fly-shop reports (only ODFW's pages are read). The Apple Watch app may be named
+only once its target is in `TheRise.xcodeproj`. Add to the list when a feature
+is cut; take from it only when the feature ships.
+
+The purpose strings in `Info.plist` and the privacy policy are held to the app
+the same way: each use of the camera, the photo library and location that the
+app has (catch photos, Snap a bug, Use Location, "Which water am I on?") must be
+named in its string, no string may say "only", and `docs/privacy.html` must
+cover Snap a bug photos, the location kept on the device and the background
+gauge read for flow alerts.
 
 The App Store Connect metadata, in-app purchase submission steps, reviewer notes,
-and rejection-response copy for version 1.0 build 5 are in
+and rejection-response copy for version 1.0 build 17 are in
 [`docs/app-store-review.md`](docs/app-store-review.md).
 
 ## RevenueCat setup
