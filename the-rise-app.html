@@ -4901,6 +4901,33 @@
       }
     }
 
+    /* A bug's four life-stage cards. Each card is a grid whose one column
+       grew to its longest word, so "Swimming" and "Minnow/Chub" ran under
+       the next card at every phone width - hidden at 320pt only because the
+       chip above had already made the whole screen wider. Four across leaves
+       58px of text at 390pt and 68px at 430pt, less than "Swimming" needs,
+       so on a phone the cards sit two by two; the column is the card, and a
+       word that still cannot fit wraps instead of running out. */
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stage b,
+    .stage span {
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+
+    @media (max-width: 480px) {
+      .stage-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .stage {
+        min-height: 0;
+      }
+    }
+
     /* Touch targets.
 
        Apple's minimum is 44x44pt, and this app is used standing in a river
@@ -12930,7 +12957,7 @@
       return `
         <button class="stage stage-button ${isActive ? "active" : ""}" data-bug-stage="${stageName}">
           <div class="bug-stage-photo" style="${bugImageStyle(bug, index)}" role="img" aria-label="${bug.name} ${parts[0]} stage"></div>
-          <b>${parts[0]}</b>
+          <b>${esc(parts[0]).replace(/\//g, "/<wbr>")}</b>
           <span>${parts[1]}</span>
           ${note ? `<p class="beginner-note">${note}</p>` : ""}
         </button>
