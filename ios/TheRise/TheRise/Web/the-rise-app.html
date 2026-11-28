@@ -1764,6 +1764,21 @@
       line-height: 1.25;
     }
 
+    /* The result of a location request, beside the button that made it: on
+       the teal Waters header and in the first-run step. */
+    .location-status {
+      display: block;
+      font-weight: 800;
+    }
+
+    .waters-sync-line .location-status.error {
+      color: #ffe2a8;
+    }
+
+    .first-run-step .location-status.error {
+      color: #8b2c20;
+    }
+
     .waters-quick-strip {
       padding: 0 12px;
       display: grid;
@@ -2061,6 +2076,31 @@
       border-color: rgba(47, 91, 69, .22);
     }
 
+    /* "Use location" was a span that looked like a control and did nothing
+       but expand the card. It is a button now, the same pill, drawn in the
+       link colour, with its hit area extended to 44pt the way .toggle's is. */
+    .water-summary-row .water-locate {
+      position: relative;
+      border: 1px solid rgba(11, 102, 133, .32);
+      border-radius: 999px;
+      background: #eef6f8;
+      padding: 5px 9px;
+      font-size: 11px;
+      line-height: 1;
+      color: #0b6685;
+      font-weight: 850;
+      cursor: pointer;
+    }
+
+    .water-summary-row .water-locate:after {
+      content: "";
+      position: absolute;
+      top: -11px;
+      bottom: -11px;
+      left: 0;
+      right: 0;
+    }
+
     .water-fly-badges {
       display: flex;
       flex-wrap: wrap;
@@ -2247,8 +2287,10 @@
       height: 42px;
     }
 
+    /* The cue line has its own class: ":last-of-type" never matched it,
+       because the last div in a fly card is the feedback row. */
     .compact-fly-row .fly-reason,
-    .compact-fly-row .fly .subtle:last-of-type {
+    .compact-fly-row .fly-cue {
       display: none;
     }
 
@@ -2772,6 +2814,14 @@
       color: var(--danger);
       background: #f8ebe8;
       border-color: rgba(180, 75, 61, .22);
+    }
+
+    /* Delete, armed by a first tap: filled, so it cannot be mistaken for the
+       button that was there a moment ago. */
+    .mini-btn.danger.confirming {
+      color: #fff;
+      background: var(--danger);
+      border-color: var(--danger);
     }
 
     .catch-photo {
@@ -3918,9 +3968,8 @@
 
       .hatch-row {
         position: relative;
-        grid-template-columns: 52px minmax(0, 1fr);
+        grid-template-columns: 52px minmax(0, 1fr) auto;
         gap: 8px;
-        padding-right: 50px;
         width: 100%;
         max-width: 100%;
       }
@@ -3932,13 +3981,9 @@
       }
 
       .status-pill {
-        position: absolute;
-        right: 0;
-        top: 50%;
-        transform: translateY(-50%);
-        min-width: 0;
-        width: 42px;
-        padding: 7px 4px;
+        min-width: 42px;
+        width: min-content;
+        padding: 7px 6px;
         font-size: 8px;
         justify-self: end;
       }
@@ -4209,11 +4254,13 @@
       overflow: hidden;
     }
 
+    /* The pill is the grid's third column and as wide as its longest word.
+       It used to be a fixed 42px box laid over the row, which "REPORTED"
+       (47px) ran out of on every screen size. "IN SEASON" still stacks. */
     .hatch-row {
       position: relative;
-      grid-template-columns: 52px minmax(0, 1fr);
+      grid-template-columns: 52px minmax(0, 1fr) auto;
       gap: 8px;
-      padding-right: 50px;
       width: 100%;
       max-width: 100%;
     }
@@ -4225,14 +4272,11 @@
     }
 
     .status-pill {
-      position: absolute;
-      right: 0;
-      top: 50%;
-      transform: translateY(-50%);
-      min-width: 0;
-      width: 42px;
-      padding: 7px 4px;
+      min-width: 42px;
+      width: min-content;
+      padding: 7px 6px;
       font-size: 8px;
+      justify-self: end;
     }
 
     .content-grid,
@@ -4794,6 +4838,69 @@
       min-width: 0;
     }
 
+    /* Narrow screens and unbroken text.
+
+       Found by driving the app at 320, 390 and 430pt with a 45-character
+       search, a fly name with no spaces and the longest chip in the data.
+       Anything that prints text the angler typed, or a name nobody chose the
+       length of, may break inside a word rather than widen its screen. */
+
+    /* The expanded water card's fly grid was two columns of photo + text, so
+       the text column was 81px at 390pt and 46px at 320pt: one word a line,
+       "comparadun" across the border, the confidence badge off the screen.
+       One column on a phone; two only where there is room for them. */
+    @media (max-width: 480px) {
+      .compact-fly-row {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .fly > div:last-child,
+    .fly-confidence,
+    .fly-reason,
+    .water-fly-badge,
+    .reason-stack p,
+    .profile-row small,
+    .insight-head > div,
+    .command-card small,
+    .waters-main-list > .subtle,
+    .waters-list-head span,
+    .bench-stage b,
+    .bench-stage span {
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+
+    .fly-confidence {
+      max-width: 100%;
+    }
+
+    /* A chip in a wrapping row may wrap itself: "Deschutes, Crooked, high
+       lakes, meadow creeks" is 332px on one line, on a 320pt screen. 14px is
+       still a full pill on one line and a rounded box on two. Chips outside
+       a wrapping row (a size, a water type) are short and stay on one line. */
+    .chips .chip {
+      white-space: normal;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    .chips .chip:not(.fly-trigger-chip) {
+      border-radius: 14px;
+    }
+
+    /* Four fly-box stages across a 320pt screen leave 46px each; "Searching"
+       alone is wider than that at 10px. */
+    @media (max-width: 350px) {
+      .bench-stage {
+        padding: 5px;
+      }
+
+      .bench-stage b {
+        font-size: 9px;
+      }
+    }
+
     /* Touch targets.
 
        Apple's minimum is 44x44pt, and this app is used standing in a river
@@ -4809,6 +4916,7 @@
        enough is left exactly as it was. */
     .skill-mode-selector button,
     .mini-action,
+    .mini-btn,
     .ghost-btn,
     .fly-badge,
     .fly-feedback button,
@@ -6184,6 +6292,15 @@
     let logVisibleCount = LOG_PAGE_SIZE;
     let logSaveMessage = "";
     let editingLogIndex = null;
+    /* Delete on a journal card takes two taps. The first arms that card's
+       button ("Tap again to delete"); a tap anywhere else, leaving the Log
+       screen, or LOG_DELETE_CONFIRM_MS disarms it. The armed catch is held by
+       identity, never by index: an insert above it (Fish on!, a Watch catch)
+       must not move the armed button onto a stranger. */
+    const LOG_DELETE_CONFIRM_MS = 5000;
+    const LOG_DELETE_CONFIRM_LABEL = "Tap again to delete";
+    let logDeleteConfirm = null;
+    let logDeleteConfirmTimer = null;
     let activeBugStage = null;
     let activeFlyName = null;
     let savedWaterIds = readStoredArray(SAVED_WATERS_KEY);
@@ -7029,7 +7146,12 @@
         const parsed = saved ? JSON.parse(saved) : null;
         if (!parsed) return null;
         const age = hoursSince(parsed.updatedAt);
-        if (age === null || age > LOCATION_EXPIRY_HOURS) {
+        // A corrupt entry with no usable coordinates printed "NaN mi away" on
+        // every card. It is not a location, and is discarded like an old one.
+        const validCoordinates = typeof parsed.lat === "number" && typeof parsed.lon === "number"
+          && Number.isFinite(parsed.lat) && Number.isFinite(parsed.lon)
+          && Math.abs(parsed.lat) <= 90 && Math.abs(parsed.lon) <= 180;
+        if (age === null || age > LOCATION_EXPIRY_HOURS || !validCoordinates) {
           localStorage.removeItem(USER_LOCATION_KEY);
           return null;
         }
@@ -7130,12 +7252,28 @@
       });
     }
 
+    // A saved fix that has not passed its expiry. Near Me can still rank on
+    // it when a new request is refused.
+    function userLocationUsable() {
+      const age = hoursSince(userLocation?.updatedAt);
+      return Boolean(userLocation) && age !== null && age <= LOCATION_EXPIRY_HOURS;
+    }
+
+    /* A refused or failed request used to leave "Near Me" lit over a list
+       still ranked by fishability, and said so only on Today. With no usable
+       fix the sort goes back to Best; the reason is on Waters and on the
+       first-run step as well (locationStatusLine). */
+    function locationRequestFailed() {
+      locationStatus = "error";
+      if (!userLocationUsable()) waterSortMode = "Best";
+      renderScreens("waters", "today");
+    }
+
     function requestUserLocation() {
       // The first-run panel lives on Today and offers this button, so Today
       // has to see the result as well as Waters.
       if (!navigator.geolocation) {
-        locationStatus = "error";
-        renderScreens("waters", "today");
+        locationRequestFailed();
         return;
       }
       locationStatus = "loading";
@@ -7146,10 +7284,14 @@
         locationStatus = "ready";
         maybeCompleteOnboarding();
         renderScreens("waters", "today");
-      }, () => {
-        locationStatus = "error";
-        renderScreens("waters", "today");
-      });
+      }, () => locationRequestFailed());
+    }
+
+    // The loading and error states of a location request, for the screens
+    // that offer the button. Empty when there is nothing to report.
+    function locationStatusLine() {
+      if (locationStatus !== "loading" && locationStatus !== "error") return "";
+      return `<span class="location-status ${locationStatus}" data-location-status role="status">${esc(locationSummary())}</span>`;
     }
 
     // Flow text arrives as "4,160 cfs" from both the seed data and USGS. The generic
@@ -7288,15 +7430,28 @@
       ["green drake", "Green Drake"],
       ["drake", "Green Drake"],
       ["blue wing", "BWO"],
+      // Reports spell it out far more often than they abbreviate it, and
+      // "blue wing" stops at a word boundary: "Blue-winged olives are
+      // hatching" named nothing.
+      ["blue-winged olive", "BWO"],
+      ["blue winged olive", "BWO"],
+      ["blue-winged", "BWO"],
+      ["blue winged", "BWO"],
+      ["blue-wing", "BWO"],
+      ["baetis", "BWO"],
       ["bwo", "BWO"],
       ["pmd", "PMD"],
       ["pale morning dun", "PMD"],
       ["caddis", "Caddis"],
+      ["caddisfly", "Caddis"],
       ["sedge", "Caddis"],
       ["october caddis", "October Caddis"],
+      ["october caddisfly", "October Caddis"],
       ["stonefly", "Stonefly"],
+      ["stone fly", "Stonefly"],
       ["golden stone", "Stonefly"],
       ["salmonfly", "Stonefly"],
+      ["salmon fly", "Stonefly"],
       ["yellow sally", "Yellow Sally"],
       ["chironomid", "Chironomid"],
       ["midge", "Chironomid"],
@@ -7305,6 +7460,7 @@
       ["damselfly", "Damsel"],
       ["terrestrial", "Terrestrial"],
       ["hopper", "Terrestrial"],
+      ["grasshopper", "Terrestrial"],
       ["ant", "Terrestrial"],
       ["beetle", "Terrestrial"],
       ["leech", "Leech"],
@@ -7525,6 +7681,23 @@
         monthText: parts.month,
         dayText: parts.day
       };
+    }
+
+    /* The instant at which Oregon's clocks read this date and hour. Found by
+       asking zonedParts what a guess reads and correcting by the difference,
+       twice, so the UTC offset in force on that date is used - not today's,
+       and not a fixed -8. An hour that does not exist (2 AM on the spring
+       change) lands on the hour that follows; one that happens twice (1 AM on
+       the fall change) lands on the second, standard-time one. */
+    function pacificInstant(year, month, day, hour = 0) {
+      const wanted = Date.UTC(year, month - 1, day, hour);
+      let guess = wanted + 8 * 3600000;
+      for (let pass = 0; pass < 2; pass += 1) {
+        const parts = zonedParts(new Date(guess));
+        const reads = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+        guess += wanted - reads;
+      }
+      return new Date(guess);
     }
 
     function zonedDateLabel(date = new Date()) {
@@ -8561,7 +8734,12 @@
       return clauses;
     }
 
-    const POSITIVE_TERMS = ["good", "fishing well", "productive"];
+    // ODFW's own wording for a good week is "has been fishing exceptionally
+    // well"; the adverb used to hide "fishing well" from the phrase match.
+    const POSITIVE_TERMS = [
+      "good", "fishing well", "productive",
+      "fishing very well", "fishing really well", "fishing extremely well", "fishing exceptionally well"
+    ];
     const NEGATIVE_TERMS = ["slow", "tough", "poor"];
 
     function cueSignalsFromText(text) {
@@ -8679,6 +8857,37 @@
 
     let passageAttribution = { text: null, byWater: new Map() };
 
+    /* A line that reads as a heading rather than as a statement: short, no
+       full stop, no verb. "Crooked River", "CROOKED RIVER: redband trout,
+       mountain whitefish" and "Regulation Updates" are; "Fishing is slow and
+       flows are high" is not. textFromHtml keeps one block per line. */
+    const HEADING_BLOCK_MAX_LENGTH = 90;
+    const HEADING_VERB_MARKERS = ["is", "are", "was", "were", "has", "have", "had", "been"];
+
+    // What may stand between two names of one list: "A, B", "A and B",
+    // "A, and the B", "A or B".
+    const WATER_LIST_GLUE = /^\s*(?:,\s*(?:(?:and|or|&)\s+)?|(?:and|or|&)\s+)(?:the\s+)?$/i;
+
+    function isHeadingLikeBlock(block) {
+      const text = String(block || "").trim();
+      if (!text || text.length > HEADING_BLOCK_MAX_LENGTH) return false;
+      if (/[.!?](?:\s|$)/.test(text)) return false;
+      return !HEADING_VERB_MARKERS.some((term) => mentionsTerm(text, term));
+    }
+
+    /* How far a mention reaches.
+
+       It used to reach one sentence past itself, so "<h3>Crooked River</h3>
+       <p>Fishing has been good for redband trout. Blue-winged olives are
+       hatching midday. Anglers are finding success with zebra midges.</p>"
+       kept the first sentence and lost the hatch and the fly.
+
+       A water named in a paragraph owns the rest of that paragraph, up to the
+       next water named in it. A water named in a heading-like line owns the
+       blocks under it as well, until a block names another water or the next
+       heading-like line starts something else. Nothing is carried past
+       another water's name, and a name the app cannot place ("Deschutes
+       County", a name two waters share) ends the carry like any other. */
     function passagesByWater(sourceText) {
       const text = String(sourceText || "");
       if (passageAttribution.text === text) return passageAttribution.byWater;
@@ -8689,21 +8898,46 @@
         if (!byWater.has(id)) byWater.set(id, []);
         byWater.get(id).push(trimmed);
       };
-      let carryId = null;
-      text.split(/(?<=[.!?])\s+|\s{2,}|\n+/).forEach((segment) => {
-        const spans = waterMentionSpans(segment.toLowerCase());
-        if (!spans.length) {
-          // The sentence after a mention is still about that water, once.
-          add(carryId, segment);
-          carryId = null;
-          return;
-        }
-        spans.forEach((span, index) => {
-          const from = index === 0 ? 0 : span.start;
-          const to = index + 1 < spans.length ? spans[index + 1].start : segment.length;
-          add(span.id, segment.slice(from, to));
+      // The water whose heading the current blocks sit under, or null.
+      let sectionId = null;
+      text.split(/\n+/).forEach((block) => {
+        const heading = isHeadingLikeBlock(block);
+        // A heading never continues the section before it.
+        let current = heading ? null : sectionId;
+        let named = false;
+        let namedOther = false;
+        block.split(/(?<=[.!?])\s+|\s{2,}/).forEach((segment) => {
+          const spans = waterMentionSpans(segment.toLowerCase());
+          if (!spans.length) {
+            add(current, segment);
+            return;
+          }
+          named = true;
+          if (spans.some((span) => span.id !== sectionId)) namedOther = true;
+          spans.forEach((span, index) => {
+            const from = index === 0 ? 0 : span.start;
+            const to = index + 1 < spans.length ? spans[index + 1].start : segment.length;
+            // The waters of a list share what is said of the list. ODFW
+            // writes "Lake Billy Chinook, Haystack Reservoir, and Ochoco
+            // Reservoir are good options"; split by position alone, only
+            // the last name kept the sentence.
+            let last = index;
+            while (last + 1 < spans.length && WATER_LIST_GLUE.test(segment.slice(spans[last].end, spans[last + 1].start))) last += 1;
+            let first = index;
+            while (first > 0 && WATER_LIST_GLUE.test(segment.slice(spans[first - 1].end, spans[first].start))) first -= 1;
+            const lead = first === 0 && index > 0 ? `${segment.slice(0, spans[0].start)} ` : "";
+            const tail = last > index
+              ? ` ${segment.slice(spans[last].end, last + 1 < spans.length ? spans[last + 1].start : segment.length)}`
+              : "";
+            add(span.id, `${lead}${segment.slice(from, to)}${tail}`);
+          });
+          current = spans[spans.length - 1].id;
         });
-        carryId = spans[spans.length - 1].id;
+        if (heading) {
+          sectionId = named ? current : null;
+        } else if (namedOther) {
+          sectionId = null;
+        }
       });
       passageAttribution = { text, byWater };
       return byWater;
@@ -8871,6 +9105,9 @@
         // An iced, broken or seasonally retired sensor reports USGS's no-data
         // value (-999999), which used to show as "-999,999 cfs" and a water
         // temperature of -1799966 F, both labelled measured.
+        // A null or blank value is not a reading of zero: Number(null) and
+        // Number("") are 0, which would show "0 cfs", labelled measured.
+        if (latest.value === null || latest.value === undefined || String(latest.value).trim() === "") return;
         const raw = Number(latest.value);
         const noData = Number(series?.variable?.noDataValue ?? -999999);
         if (!Number.isFinite(raw) || raw === noData || raw <= -999) return;
@@ -8996,9 +9233,11 @@
         throw error;
       }
       const period = forecastJson?.properties?.periods?.[0];
-      const airTemp = Number(period?.temperature);
+      // Number(null) is 0: a period NWS sent with no temperature used to read
+      // "0 F", labelled measured. Only a number is a temperature.
+      const airTemp = typeof period?.temperature === "number" && Number.isFinite(period.temperature) ? period.temperature : null;
       const report = {
-        air: Number.isFinite(airTemp) ? `${Math.round(airTemp)} F` : null,
+        air: airTemp !== null ? `${Math.round(airTemp)} F` : null,
         wind: safeText(period?.windSpeed && period?.windDirection ? `${period.windSpeed} ${period.windDirection}` : period?.windSpeed, 40) || null,
         forecast: safeText(period?.shortForecast, 80) || null,
         observedAt: safeText(period?.startTime, 40) || null,
@@ -9342,12 +9581,14 @@
         if (period?.isDaytime !== true) continue;
         const date = String(period.startTime || "").slice(0, 10);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || days.some((day) => day.date === date)) continue;
-        const temperature = Number(period.temperature);
+        // As in fetchNwsReport: only a number is a temperature. Number("")
+        // and Number(false) are 0, which the planner would score as a freeze.
+        const temperature = typeof period.temperature === "number" && Number.isFinite(period.temperature) ? period.temperature : null;
         const celsius = period.temperatureUnit === "C";
         const precipitation = period.probabilityOfPrecipitation?.value;
         days.push({
           date,
-          highF: Number.isFinite(temperature) && period.temperature !== null ? Math.round(celsius ? temperature * 9 / 5 + 32 : temperature) : null,
+          highF: temperature !== null ? Math.round(celsius ? temperature * 9 / 5 + 32 : temperature) : null,
           windMph: windMphFromText(period.windSpeed),
           forecast: safeText(period.shortForecast, 80),
           precipitation: typeof precipitation === "number" && Number.isFinite(precipitation) ? precipitation : null
@@ -10181,9 +10422,20 @@
       const tempText = waterTemp === null ? unmeasured : water.type === "Lake"
         ? waterTemp >= 52 && waterTemp <= 62 ? "In the stillwater comfort band" : "Outside the ideal lake band"
         : waterTemp >= 50 && waterTemp <= 58 ? "In the best river hatch band" : "Less ideal for river hatches";
-      const windText = wind === null ? unmeasured : water.type === "Lake"
-        ? wind >= 4 && wind <= 11 ? "Good chop without blowing out lanes" : "Wind is a bigger variable"
-        : wind > 18 ? "Wind may hurt presentation" : "Wind is not a major limiter";
+      // Wind and sky say what fishScore did with them, in its own numbers.
+      // A reference wind, or no forecast, moved nothing and says so.
+      const notMeasured = "Not measured - does not move the score";
+      const windText = wind === null ? notMeasured : water.type === "Lake"
+        ? wind >= 4 && wind <= 11 ? "4-11 mph chop: +0.25"
+          : wind > 16 ? "Over 16 mph: -0.55"
+            : "Outside the 4-11 mph chop band, not over 16 mph: no change"
+        : wind > 18 ? "Over 18 mph: -0.25" : "18 mph or under: no change on a river";
+      const sky = forecast.toLowerCase();
+      const skyParts = [];
+      if (sky.includes("cloud") || sky.includes("overcast")) skyParts.push("Cloud cover: +0.2");
+      if (sky.includes("thunder") || sky.includes("snow")) skyParts.push("Thunder or snow: -0.45");
+      const skyText = !forecast ? notMeasured
+        : skyParts.length ? skyParts.join("; ") : "No cloud, thunder or snow in the forecast: no change";
       const month = currentMonth();
       const inSeason = (water.hatch || []).filter((hatch) => hatchSeasonFit(hatch, month) === 1);
       const seasonText = inSeason.length
@@ -10204,11 +10456,15 @@
         ["Season", seasonLabelFor(inSeason[0] || water.hatch?.[0]) || "Year-round", seasonText],
         ["Time of day", `${Math.round(timeOfDayFit(water) * 100)}% of window`, timeText],
         ["Water temp", liveDisplayValue(water, "temp"), tempText],
-        [
-          water.type === "Lake" ? "Wind lanes" : "Flow",
-          water.type === "Lake" ? liveDisplayValue(water, "wind") : liveDisplayValue(water, "flow"),
-          water.type === "Lake" ? windText : (flowContextLabel(water) || (hasGauge(water) ? "No gauge reading fetched yet" : "No gauge mapped to this water"))
-        ],
+        // Rivers get Flow and Wind; a lake has no flow, and its wind row
+        // keeps the name it always had.
+        ...(water.type === "Lake" ? [] : [[
+          "Flow",
+          liveDisplayValue(water, "flow"),
+          flowContextLabel(water) || (hasGauge(water) ? "No gauge reading fetched yet" : "No gauge mapped to this water")
+        ]]),
+        [water.type === "Lake" ? "Wind lanes" : "Wind", liveDisplayValue(water, "wind"), windText],
+        ["Sky / forecast", forecast || "No forecast", skyText],
         ["Clarity", clarity.label, clarity.trend],
         ["Hatches", hatches || "No hatch signal", `${confidenceForWater(water)} from weather, cache, and reports`],
         ["Local intelligence", intel.sources?.length ? intel.sources.slice(0, 2).join(" + ") : "No local source hit yet", intel.cues?.length ? intel.cues.slice(0, 2).join(", ") : forecast || "Using baseline profile"],
@@ -10315,6 +10571,7 @@
                 <div>
                   <strong>${title}</strong>
                   <span>${body}</span>
+                  ${key === "location" && !done ? locationStatusLine() : ""}
                 </div>
                 ${done ? `<span class="chip">Done</span>` : action}
               </div>
@@ -10498,7 +10755,7 @@
       const worked = Object.keys(flyFeedback).filter((fly) => flyFeedback[fly] === "worked");
       const ignored = Object.keys(flyFeedback).filter((fly) => flyFeedback[fly] === "ignored");
       const loggedFlyCounts = logs.reduce((counts, entry) => {
-        if (entry.fly) counts[entry.fly] = (counts[entry.fly] || 0) + (Number(entry.count) || 1);
+        if (entry.fly) counts[entry.fly] = (counts[entry.fly] || 0) + fishInEntry(entry);
         return counts;
       }, {});
       const topLoggedFly = Object.entries(loggedFlyCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
@@ -10546,9 +10803,30 @@
     let waterProfileLogs = null;
     const waterProfileCache = new Map();
 
+    /* What Save keeps of the Count and Length fields. Neither had an upper
+       bound: a count of 100000000000 saved, and the journal read
+       "100000000005 FISH". Count is a whole number of fish, 1 to 99; length
+       is inches, 1 to 60, or blank when the fish was not measured. */
+    const CATCH_COUNT_MAX = 99;
+    const CATCH_LENGTH_MAX_IN = 60;
+
+    function normalizeCatchCount(value) {
+      const count = Math.round(Number(String(value ?? "").trim()));
+      if (!Number.isFinite(count) || count < 1) return "1";
+      return String(Math.min(CATCH_COUNT_MAX, count));
+    }
+
+    function normalizeCatchLength(value) {
+      const length = Number(String(value ?? "").trim());
+      if (!Number.isFinite(length) || length <= 0) return "";
+      return String(Math.min(CATCH_LENGTH_MAX_IN, Math.max(1, length)));
+    }
+
+    // Fish in one entry, for every total. An entry saved before the bound
+    // above can hold anything; a count nobody could have landed is one catch.
     function fishInEntry(entry) {
       const count = Number(entry?.count);
-      return Number.isFinite(count) && count >= 1 ? Math.round(count) : 1;
+      return Number.isFinite(count) && count >= 1 && count <= CATCH_COUNT_MAX ? Math.round(count) : 1;
     }
 
     // A logged reading the profile may use, or null. Only "measured" and
@@ -11572,7 +11850,7 @@
             ${confidence ? `<span class="fly-confidence ${confidenceClass(confidence)}">${confidence}</span>` : ""}
             <div class="subtle">${subtext}</div>
             ${reason ? `<div class="fly-reason">${reason}</div>` : ""}
-            <div class="subtle">${ref.cue}${feedback ? ` - ${feedback}` : ""}</div>
+            <div class="subtle fly-cue">${ref.cue}${feedback ? ` - ${feedback}` : ""}</div>
             <div class="fly-feedback" aria-label="Fly feedback for ${attr(fly)}">
               <button class="${flyFeedback[fly] === "worked" ? "active" : ""}" data-fly-feedback="${attr(fly)}" data-feedback-value="worked">Worked</button>
               <button class="ignored ${flyFeedback[fly] === "ignored" ? "active" : ""}" data-fly-feedback="${attr(fly)}" data-feedback-value="ignored">Ignore</button>
@@ -11595,7 +11873,7 @@
             <div class="metric"><span>Water</span><strong>${liveDisplayValue(water, "temp")}</strong>${provenanceTag(water, "temp")}</div>
             <div class="metric"><span>Air</span><strong>${liveDisplayValue(water, "air")}</strong>${provenanceTag(water, "air")}</div>
             <div class="metric"><span>Wind</span><strong>${liveDisplayValue(water, "wind")}</strong>${provenanceTag(water, "wind")}</div>
-            <div class="metric"><span>Distance</span><strong>${distanceLabel(water) || "Use location"}</strong></div>
+            <div class="metric"><span>Distance</span><strong>${distanceLabel(water) || "Location not set"}</strong></div>
             <div class="metric"><span>Confidence</span><strong>${confidenceForWater(water)}</strong></div>
           </div>
           <div class="insight-grid compact">
@@ -11663,7 +11941,7 @@
             <div class="water-summary-row">
               <b>${summaryScore}</b>
               <span>${esc(primeWindowOrClosed(water))}</span>
-              <span>${distance || "Use location"}</span>
+              ${distance ? `<span>${distance}</span>` : `<button class="water-locate" data-use-location>${locationStatus === "loading" ? "Locating..." : "Use location"}</button>`}
               <span>${confidenceForWater(water)}</span>
             </div>
             <div class="chips">${visibleHatches.map((hatch) => `<span class="chip copper">${hatch}</span>`).join("")}</div>
@@ -11743,7 +12021,7 @@
               ${profile.stages.map(([stage, fly, ref]) => `
                 <div class="bench-stage">
                   <div class="bench-stage-image" style="${stageFlyStyle(ref)}" role="img" aria-label="${fly} artificial fly"></div>
-                  <b>${stage}</b>
+                  <b>${esc(stage).replace(/\//g, "/<wbr>")}</b>
                   <span>${fly}</span>
                 </div>
               `).join("")}
@@ -11978,6 +12256,7 @@
               </label>
             </div>
             <div class="waters-sync-line">${dataFreshnessLabel()} - ${cachedWaterCount()}/${waters.length} waters saved locally</div>
+            ${locationStatusLine() ? `<div class="waters-sync-line">${locationStatusLine()}</div>` : ""}
           </div>
           <div class="waters-quick-strip">${savedRecentPanel()}</div>
           <div class="waters-main-list" id="watersResults">${watersResultsMarkup(state)}</div>
@@ -12236,16 +12515,19 @@
       }
       const [startHour, endHour] = window;
       const parts = zonedParts(now);
-      const secondsNow = parts.hour * 3600 + parts.minute * 60 + parts.second;
-      const midnight = Math.floor(now.getTime() / 1000) * 1000 - secondsNow * 1000;
-      const start = new Date(midnight + startHour * 3600000);
-      const end = new Date(midnight + endHour * 3600000);
+      // The window's edges as instants, from today's Pacific date and the
+      // wall-clock hour. They used to be "midnight plus N hours", which is an
+      // hour out on the two days a year the clocks change: at 12:30 AM on the
+      // fall-back day an 11 AM window is 11h 30m away, not 10h 30m.
+      const start = pacificInstant(parts.year, parts.month, parts.day, startHour);
+      const end = pacificInstant(parts.year, parts.month, parts.day, endHour);
+      const secondsUntil = (instant) => Math.ceil((instant.getTime() - now.getTime()) / 1000);
       const range = `${formatHour(startHour)}-${formatHour(endHour)} Pacific`;
-      if (secondsNow < startHour * 3600) {
-        return { state: "before", text: `Prime window starts in ${durationLabel(startHour * 3600 - secondsNow)}`, range, start, end };
+      if (now < start) {
+        return { state: "before", text: `Prime window starts in ${durationLabel(secondsUntil(start))}`, range, start, end };
       }
-      if (secondsNow < endHour * 3600) {
-        return { state: "during", text: `Prime window ends in ${durationLabel(endHour * 3600 - secondsNow)}`, range, start, end };
+      if (now < end) {
+        return { state: "during", text: `Prime window ends in ${durationLabel(secondsUntil(end))}`, range, start, end };
       }
       return { state: "after", text: "Prime window has passed for today", range, start, end };
     }
@@ -13011,6 +13293,11 @@
     // the iPhone delivers it again.
     const WATCH_ACKED_KEY = "riseWatchAcked.v1";
     const WATCH_ACKED_MAX = 500;
+    // Watch catches the angler deleted here, kept apart from the ack list and
+    // far longer: once 500 newer acknowledgements had rolled a deleted catch's
+    // id out of that list, a resend from the Watch brought the catch back.
+    const WATCH_DELETED_KEY = "riseWatchDeleted.v1";
+    const WATCH_DELETED_MAX = 2000;
     let watchPackTimer = null;
     let watchPackPostedKey = null;
     // { text, error } for the Log screen, or null.
@@ -13302,6 +13589,18 @@
       writeStoredArray(WATCH_ACKED_KEY, [...kept, ...ids].slice(-WATCH_ACKED_MAX));
     }
 
+    function readWatchDeletedIds() {
+      return new Set(readStoredArray(WATCH_DELETED_KEY).filter((id) => typeof id === "string" && WATCH_ID_PATTERN.test(id)));
+    }
+
+    // A tombstone for a Watch catch deleted on the phone. As with the ack
+    // list, a failed write risks only the catch coming back, never the journal.
+    function rememberWatchDeletedId(id) {
+      if (typeof id !== "string" || !WATCH_ID_PATTERN.test(id)) return;
+      const kept = [...readWatchDeletedIds()].filter((item) => item !== id);
+      writeStoredArray(WATCH_DELETED_KEY, [...kept, id].slice(-WATCH_DELETED_MAX));
+    }
+
     function watchCatchCount(count) {
       return `${count} ${count === 1 ? "catch" : "catches"}`;
     }
@@ -13322,7 +13621,9 @@
       const incoming = (Array.isArray(payload?.catches) ? payload.catches : []).map(watchCatchEntry).filter(Boolean);
       if (!incoming.length) return;
       const logs = getLogs();
-      const acked = readWatchAckedIds();
+      // Deleted here counts as acknowledged: confirmed to the container
+      // again, never put back in the journal.
+      const acked = new Set([...readWatchAckedIds(), ...readWatchDeletedIds()]);
       if (logStorageUnreadable) {
         watchCatchNotice = {
           error: true,
@@ -13522,7 +13823,7 @@
       const saved = Boolean(logs.length);
       // Counted from the journal, always. These used to fall back to a
       // hardcoded 34 fish and 11 trips on a device that had never logged one.
-      const totalFish = logs.reduce((sum, entry) => sum + (Number(entry.count) || 1), 0);
+      const totalFish = logs.reduce((sum, entry) => sum + fishInEntry(entry), 0);
       const trips = new Set(logs.map((entry) => `${entry.date}-${entry.waterName}`)).size;
       const years = logSeasonYears();
       const seasonLabel = years.length ? (years.length === 1 ? `${years[0]}` : `${years[0]}-${years[years.length - 1]}`) : `${zonedParts().year}`;
@@ -13579,7 +13880,7 @@
           </div>
 
           ${logFormOpen ? `
-            <form class="log-form-panel" id="logForm">
+            <form class="log-form-panel" id="logForm" novalidate>
               <div class="panel-head">
                 <div>
                   <h2>${editingEntry ? "Edit Catch" : "Log a Catch"}</h2>
@@ -13599,16 +13900,16 @@
                   <select name="fish">${blankEditingFish ? `<option value="" selected>Species not set</option>` : ""}${keepEditingFish ? `<option value="${attr(editingFish)}" selected>${esc(editingFish)}</option>` : ""}${nativeFish.map((fish) => `<option value="${attr(fish)}" ${!keepEditingFish && !blankEditingFish && fish === (editingFish || "Redband Trout") ? "selected" : ""}>${esc(fish)}</option>`).join("")}</select>
                 </label>
                 <label>Length
-                  <input name="length" type="number" min="0" step="0.25" inputmode="decimal" placeholder="Optional" value="${attr(editingEntry?.length || "")}">
+                  <input name="length" type="number" min="1" max="${CATCH_LENGTH_MAX_IN}" step="0.25" inputmode="decimal" enterkeyhint="next" placeholder="Optional" value="${attr(editingEntry?.length || "")}">
                 </label>
                 <label>Count
-                  <input name="count" type="number" min="1" value="${attr(editingEntry?.count || "1")}">
+                  <input name="count" type="number" min="1" max="${CATCH_COUNT_MAX}" step="1" inputmode="numeric" enterkeyhint="next" value="${attr(editingEntry?.count || "1")}">
                 </label>
                 <label>Fly
-                  <input name="fly" value="${attr(editingEntry ? editingEntry.fly || "" : defaultFly)}" autocomplete="off">
+                  <input name="fly" value="${attr(editingEntry ? editingEntry.fly || "" : defaultFly)}" autocomplete="off" enterkeyhint="next">
                 </label>
                 <label>Time
-                  <input name="time" value="${attr(editingEntry?.time || zonedTimeLabel())}" autocomplete="off">
+                  <input name="time" value="${attr(editingEntry ? editingEntry.time || "" : zonedTimeLabel())}" autocomplete="off" enterkeyhint="done">
                 </label>
                 <label class="span-2">Notes
                   <textarea name="notes" placeholder="What changed when it worked?">${esc(editingEntry?.notes || "")}</textarea>
@@ -13621,20 +13922,20 @@
 
           <div class="log-entry-list">
             ${logs.length ? logs.slice(0, logVisibleCount).map((entry, index) => `
-              <div class="catch-card">
+              <div class="catch-card" data-log-card="${index}">
                 <div class="catch-photo">${photoSourceFor(entry) ? `<img src="${attr(photoSourceFor(entry))}" alt="${attr(entry.fish)} catch photo" loading="lazy">` : "🐟"}</div>
                 <div>
                   <strong>${esc(entry.fish || "Species not set")}${entry.length ? ` - ${esc(entry.length)}"` : ""}</strong>
                   <span>${esc(entry.waterName)} - ${esc(entry.fly)}</span>
-                  <span>${esc(formatLogDate(entry))} - ${esc(entry.time || "AM")}</span>
+                  <span>${esc(formatLogDate(entry))}${String(entry.time || "").trim() ? ` - ${esc(entry.time)}` : ""}</span>
                   ${[loggedReadingLabel(entry, "flow"), loggedReadingLabel(entry, "temp")].filter(Boolean).length
                     ? `<span class="catch-conditions">${esc([loggedReadingLabel(entry, "flow"), loggedReadingLabel(entry, "temp")].filter(Boolean).join(" - "))}</span>`
                     : ""}
                   ${entry.notes ? `<span>${esc(entry.notes)}</span>` : ""}
                   ${entry.loggedOn === "watch" ? `<span class="watch-tag" data-watch-tag>Logged on Apple Watch</span>` : ""}
-                  <div class="catch-actions">
+                  <div class="catch-actions" aria-live="polite">
                     <button class="mini-btn" data-edit-log="${index}">Edit</button>
-                    <button class="mini-btn danger" data-delete-log="${index}">Delete</button>
+                    <button class="mini-btn danger${entry === logDeleteConfirm ? " confirming" : ""}" data-delete-log="${index}"${entry === logDeleteConfirm ? " data-delete-confirm" : ""}>${entry === logDeleteConfirm ? LOG_DELETE_CONFIRM_LABEL : "Delete"}</button>
                   </div>
                 </div>
               </div>
@@ -13677,6 +13978,36 @@
         }
         syncAttachedCatchPhoto(currentForm, editingEntry);
       }
+    }
+
+    /* Arming and disarming Delete patches the buttons already on screen
+       instead of repainting the Log: a repaint would take the keyboard away
+       from an open form, and a tap that only disarms must not rebuild the
+       list under the finger. renderLog writes the same state into its markup,
+       so a repaint for any other reason keeps an armed button armed. */
+    function syncLogDeleteButtons() {
+      const logs = getLogs();
+      all("#log [data-delete-log]").forEach((button) => {
+        const confirming = Boolean(logDeleteConfirm) && logs[Number(button.dataset.deleteLog)] === logDeleteConfirm;
+        button.classList.toggle("confirming", confirming);
+        button.toggleAttribute("data-delete-confirm", confirming);
+        button.textContent = confirming ? LOG_DELETE_CONFIRM_LABEL : "Delete";
+      });
+    }
+
+    function armLogDelete(entry) {
+      clearTimeout(logDeleteConfirmTimer);
+      logDeleteConfirm = entry;
+      logDeleteConfirmTimer = setTimeout(clearLogDeleteConfirm, LOG_DELETE_CONFIRM_MS);
+      syncLogDeleteButtons();
+    }
+
+    function clearLogDeleteConfirm() {
+      clearTimeout(logDeleteConfirmTimer);
+      logDeleteConfirmTimer = null;
+      if (!logDeleteConfirm) return;
+      logDeleteConfirm = null;
+      syncLogDeleteButtons();
     }
 
     /* A kept form keeps its draft through a repaint, so an attachment made
@@ -13949,6 +14280,8 @@
     }
 
     function activateTab(tab) {
+      // An armed Delete does not outlive its screen.
+      if (tab !== "log") clearLogDeleteConfirm();
       // Rebuild the screen before revealing it if it went stale while hidden.
       if (dirtyScreens.has(tab)) {
         renderScreen(tab);
@@ -14355,6 +14688,14 @@
         const index = Number(element.dataset.deleteLog);
         const logs = getLogs();
         if (!logs[index]) return;
+        // One tap used to erase the catch and its stored photo, from a 31pt
+        // button 8px from Edit. The first tap only arms this card's button;
+        // the catch goes on a second tap on the same, still-armed catch.
+        if (logDeleteConfirm !== logs[index]) {
+          armLogDelete(logs[index]);
+          return;
+        }
+        clearLogDeleteConfirm();
         // The photo goes only once the journal no longer points at it, and the
         // edit form's index only moves if the entry actually left the journal.
         if (!setLogs(logs.filter((_, itemIndex) => itemIndex !== index))) {
@@ -14363,6 +14704,7 @@
           return;
         }
         deleteStoredPhoto(logs[index]);
+        if (logs[index].watchId) rememberWatchDeletedId(logs[index].watchId);
         if (editingLogIndex === index) {
           editingLogIndex = null;
           logFormOpen = false;
@@ -14487,11 +14829,25 @@
 
     function bindDelegatedEvents() {
       document.addEventListener("click", (event) => {
+        // A tap anywhere but the armed Delete button disarms it.
+        if (logDeleteConfirm && !(event.target instanceof Element && event.target.closest("[data-delete-confirm]"))) {
+          clearLogDeleteConfirm();
+        }
         const match = resolveAction(event.target, null);
         if (match) match.handler(match.element, event);
       });
 
       document.addEventListener("keydown", (event) => {
+        // Return in a single-line field of the catch form used to submit the
+        // form - Return after the fly name saved the catch. It moves on
+        // instead ("next" on the keyboard), the last field puts the keyboard
+        // away ("done"), and only the Save button saves.
+        if (event.key === "Enter" && event.target instanceof Element
+          && event.target.matches("#logForm input:not([type=file]):not([type=hidden])")) {
+          event.preventDefault();
+          advanceLogFormField(event.target);
+          return;
+        }
         if (event.key !== "Enter" && event.key !== " ") return;
         // A real button already fires click on Enter/Space; binding here too
         // would run the action twice.
@@ -14551,6 +14907,17 @@
         event.preventDefault();
         saveLogEntry(form);
       });
+    }
+
+    function advanceLogFormField(field) {
+      if (field.getAttribute("enterkeyhint") !== "next") {
+        field.blur();
+        return;
+      }
+      const fields = [...field.form.querySelectorAll("input:not([type=file]):not([type=hidden]), textarea")];
+      const next = fields[fields.indexOf(field) + 1];
+      if (next) next.focus();
+      else field.blur();
     }
 
     // Save is async — it awaits the photo decode, which is a real second or two
@@ -14639,8 +15006,8 @@
         waterId: water.id,
         fly: form.get("fly"),
         fish: form.get("fish"),
-        length: form.get("length"),
-        count: form.get("count"),
+        length: normalizeCatchLength(form.get("length")),
+        count: normalizeCatchCount(form.get("count")),
         notes: form.get("notes"),
         // Record what was actually on screen, not the seed value.
         flow: liveDisplayValue(water, "flow"),
@@ -14717,9 +15084,15 @@
       logFormOpen = false;
       editingLogIndex = null;
       maybeCompleteOnboarding();
+      // An Update leaves the angler on the catch they edited. The form sits
+      // above the list, so closing it used to drop them near the top of the
+      // journal - from entry 100 of 205, back to entry 1. Enough pages stay
+      // rendered to hold the card, and the list lands on it.
+      if (edited) logVisibleCount = Math.max(logVisibleCount, Math.ceil((editIndex + 1) / LOG_PAGE_SIZE) * LOG_PAGE_SIZE);
       // The journal feeds the "Your <water>" card, the score bonus and the
       // proven-fly order on every other screen, not just this one.
       renderScreens("today", "waters", "trip", "bugs", "log");
+      if (edited && activeScreenId() === "log") scrollAppTo(`#log [data-log-card="${editIndex}"]`);
     }
 
     function syncSubscriptionStatus() {

@@ -2222,11 +2222,14 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   // B1: deleting from the Log screen marks every screen the journal feeds.
   app.setLogs([entry({ notes: "A" }), entry({ notes: "B" })]);
   clearDirty();
+  // Delete takes two taps (round 3, V3): the first only arms the button.
+  action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
+  assert(app.getLogs().length === 2 && dirty().length === 0, "the first Delete tap removes nothing and repaints nothing");
   action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
   const afterDelete = dirty();
   assert(app.getLogs().length === 1 && ["waters", "trip", "bugs", "log"].every((id) => afterDelete.includes(id)),
     `a Log-screen delete marks Waters, Trip, Bugs and Log stale, not only the Log (${afterDelete.join(", ")})`);
-  assert(/renderScreens\("today", "waters", "trip", "bugs", "log"\);\n    \}\n\n    function syncSubscriptionStatus/.test(html),
+  assert(/renderScreens\("today", "waters", "trip", "bugs", "log"\);\n      if \(edited && activeScreenId\(\) === "log"\) scrollAppTo\([^\n]+\);\n    \}\n\n    function syncSubscriptionStatus/.test(html),
     "a save from the Log screen repaints every screen the journal feeds");
 
   // B6: Worked/Ignore on a fly card marks Trip stale, where the same card is.

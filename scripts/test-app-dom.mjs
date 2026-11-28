@@ -278,6 +278,8 @@ try {
 
     const deleted = await page.evaluate(async () => {
       const beforeCount = getLogs().length;
+      // Delete is two taps: the first arms the button, the second deletes.
+      document.querySelector("[data-delete-log]").click();
       document.querySelector("[data-delete-log]").click();
       await new Promise((done) => requestAnimationFrame(done));
       return { beforeCount, afterCount: getLogs().length, remaining: getLogs().map((entry) => entry.notes) };
@@ -1778,6 +1780,7 @@ try {
     const deleted = await page.evaluate(() => {
       const before = getLogs();
       const target = before[1].fly;
+      document.querySelectorAll("[data-delete-log]")[1].click();
       document.querySelectorAll("[data-delete-log]")[1].click();
       const after = getLogs();
       return { before: before.length, after: after.length, target, stillPresent: after.some((entry) => entry.fly === target) };
@@ -3509,6 +3512,7 @@ try {
       const afterSave = headline();
       activateTab("log");
       document.querySelector('#log [data-delete-log="0"]').click();
+      document.querySelector('#log [data-delete-log="0"]').click();
       activateTab("trip");
       const afterDelete = headline();
       await frame();
@@ -3870,6 +3874,7 @@ try {
       window.riseWatchCatches({ catches });
       await new Promise((done) => requestAnimationFrame(done));
       const index = getLogs().findIndex((entry) => entry.watchId === id);
+      document.querySelector(`[data-delete-log='${index}']`).click();
       document.querySelector(`[data-delete-log='${index}']`).click();
       await new Promise((done) => requestAnimationFrame(done));
       const afterDelete = getLogs().map((entry) => entry.watchId || entry.notes);
