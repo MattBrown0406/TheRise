@@ -7,13 +7,16 @@
 // doc, not in this file). The page posts:
 //
 //   { action: "start",  waterId, waterName, primeWindowState,
-//     primeWindowStart, primeWindowEnd, flow, flowSource, temp, tempSource,
-//     nextFly, fishToday }
+//     primeWindowStart, primeWindowEnd, closedLabel, flow, flowSource, temp,
+//     tempSource, nextFly, fishToday }
 //   { action: "update", ...the same fields }
 //   { action: "end" }
 //
 // Dates are ISO 8601 strings from Date.prototype.toISOString() (with
 // milliseconds), or null when the prime window is decided by wind.
+// primeWindowState is "before", "during", "after", "unknown" or "closed";
+// "closed" (closed season, or typically snowed in) comes with closedLabel,
+// the page's own words for it, which is shown in place of a countdown.
 // The page only posts when the content changed, and only while its
 // "On the water" view is open.
 
@@ -83,15 +86,26 @@ final class RiseLiveActivityController {
 
     // MARK: - Parsing
 
-    /// The next boundary of the window. Passing it marks the content stale,
-    /// which makes the system redraw the card - so a "Starts in" countdown
-    /// turns into "Ends in" at the start of the window even while the phone
-    /// is locked and the page cannot post.
+    /// The next boundary of the window: the window start for a "before"
+    /// post, the window end for a "during" one. Passing it marks the content
+    /// stale, which makes the system redraw the card while the phone is
+    /// locked and the page cannot post.
+    ///
+    /// There is only one stale date, so only one redraw is promised. A
+    /// "during" post gets its redraw at the window end, where the card says
+    /// the window has passed. A "before" post gets its redraw at the window
+    /// start and none at the end, so from that redraw the card prints the
+    /// time the window ends rather than a countdown nothing would stop at
+    /// zero; the running "Ends in" countdown comes back with the page's next
+    /// post. PrimeWindowCountdown reads the posted state and isStale by
+    /// exactly this rule - change the two together. A closed water, or any
+    /// other state, has no boundary to redraw at.
     static func staleDate(for state: RiseOnWaterAttributes.ContentState) -> Date? {
+        let fallback = Date().addingTimeInterval(4 * 60 * 60)
         switch state.primeWindowState {
-        case "before": return state.primeWindowStart
-        case "during": return state.primeWindowEnd
-        default: return Date().addingTimeInterval(4 * 60 * 60)
+        case "before": return state.primeWindowStart ?? fallback
+        case "during": return state.primeWindowEnd ?? fallback
+        default: return fallback
         }
     }
 
@@ -111,8 +125,17 @@ final class RiseLiveActivityController {
             temp: payload["temp"] as? String ?? "",
             tempSource: payload["tempSource"] as? String ?? "unavailable",
             nextFly: payload["nextFly"] as? String ?? "",
-            fishToday: (payload["fishToday"] as? NSNumber)?.intValue ?? 0
+            fishToday: (payload["fishToday"] as? NSNumber)?.intValue ?? 0,
+            closedLabel: closedLine(payload["closedLabel"])
         )
+    }
+
+    /// One short line for the Lock Screen, or nil when the page sent none.
+    private static func closedLine(_ value: Any?) -> String? {
+        guard let text = value as? String else { return nil }
+        let line = text.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : String(line.prefix(40))
     }
 
     private static let isoWithFraction: ISO8601DateFormatter = {

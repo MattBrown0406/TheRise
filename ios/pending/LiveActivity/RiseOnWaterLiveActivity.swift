@@ -132,31 +132,73 @@ private struct ProvenanceText: View {
 
 /// "Ends in 1:20:00" / "Starts in 40:00", counted by the system. The dates
 /// are checked against the clock here as well as the posted state, because a
-/// boundary can pass while the phone is locked and the app cannot post. The
-/// controller sets staleDate to the next boundary so the system redraws there.
-/// `isStale` is accepted for a future "open the app to refresh" treatment.
+/// boundary can pass while the phone is locked and the app cannot post.
+///
+/// A running countdown is only drawn when a redraw is promised at its zero,
+/// or the card would sit on "0:00". The one redraw there is comes from
+/// RiseLiveActivityController.staleDate(for:) - the window start for a
+/// "before" post, the window end for a "during" one - and arrives with
+/// isStale set:
+///   - "before", not stale: "Starts in", redrawn at the start. From that
+///     redraw the content is stale and nothing is left to redraw at the end,
+///     so the card prints when the window ends ("Ends at 3:00 PM") until the
+///     page posts again.
+///   - "during", not stale: "Ends in", redrawn at the end as "Prime window
+///     passed".
+///   - any other state that still carries dates is drawn from the dates as
+///     plain times, never as a countdown.
+/// A "closed" water (closed season, typically snowed in) shows the page's
+/// label instead.
 struct PrimeWindowCountdown: View {
     let state: RiseOnWaterAttributes.ContentState
     let isStale: Bool
     var compact = false
 
+    /// "3:00 PM" on Oregon's clock, like every other time the app prints.
+    private static func pacificTimeLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/Los_Angeles")
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
+    }
+
     var body: some View {
         let now = Date()
-        if let start = state.primeWindowStart, let end = state.primeWindowEnd, end > start {
-            if now < start {
-                HStack(spacing: 4) {
-                    if !compact { Text("Starts in") }
-                    Text(timerInterval: now...start, countsDown: true)
+        let posted = state.primeWindowState
+        if posted == "closed" {
+            Text(compact ? "Closed" : state.closedText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        } else if let start = state.primeWindowStart, let end = state.primeWindowEnd, end > start {
+            // A stale "before" post is past its start, and a stale "during"
+            // post past its end, whatever the clock read as this was drawn.
+            let started = now >= start || (isStale && posted == "before")
+            let ended = now >= end || (isStale && posted == "during")
+            if ended {
+                Text(compact ? "Done" : "Prime window passed")
+            } else if !started {
+                if posted == "before" {
+                    HStack(spacing: 4) {
+                        if !compact { Text("Starts in") }
+                        Text(timerInterval: now...start, countsDown: true)
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        if !compact { Text("Starts at") }
+                        Text(Self.pacificTimeLabel(start))
+                    }
                 }
-            } else if now < end {
-                // Reached either from a "during" post, or from a "before" post
-                // whose staleDate (the window start) made the system redraw.
+            } else if posted == "during" && !isStale {
                 HStack(spacing: 4) {
                     if !compact { Text("Ends in") }
                     Text(timerInterval: start...end, countsDown: true)
                 }
             } else {
-                Text(compact ? "Done" : "Prime window passed")
+                HStack(spacing: 4) {
+                    if !compact { Text("Ends at") }
+                    Text(Self.pacificTimeLabel(end))
+                }
             }
         } else {
             Text(compact ? "-" : "Prime window: first calm hour")
