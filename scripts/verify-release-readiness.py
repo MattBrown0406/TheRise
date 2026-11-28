@@ -114,8 +114,6 @@ def without_calls(code: str, names: tuple[str, ...]) -> str:
 # promotional text, and every subscription name and description.
 #   pattern, flags, what the app actually does
 UNDELIVERED_CLAIMS = (
-    (r"\balerts?\b", re.IGNORECASE,
-     "alerts are free, local and best-effort; naming them in the listing sells a Pro buyer something everyone has"),
     (r"\bpush\b", re.IGNORECASE, "there is no server, so nothing is pushed; alerts are local notifications"),
     (r"\bAI\b|\bA\.I\.|artificial intelligence|machine learning", 0,
      "nothing in the app is a model; scores are fixed weights and Snap a bug is a rule list"),
@@ -124,6 +122,13 @@ UNDELIVERED_CLAIMS = (
     (r"\bradar\b", re.IGNORECASE, "there is no weather radar; the app reads NWS point forecasts"),
     (r"\bguide(?:s'|'s)? reports?\b|\bfly[- ]shop reports?\b", re.IGNORECASE,
      "only ODFW's public pages are read; shops and guides are links"),
+)
+# Alerts are a real, free feature, so the listing may describe them. A
+# subscription's own name or description may not: that would sell a Pro buyer
+# something every user already has.
+SUBSCRIPTION_ONLY_CLAIMS = (
+    (r"\balerts?\b|\bnotifications?\b|\bplanner\b|plan the week|\bregulations?\b", re.IGNORECASE,
+     "this is a free feature; a subscription may not be sold on it"),
 )
 # Allowed only once the Watch target is in the Xcode project (docs/watch-app.md).
 WATCH_CLAIM = r"apple watch|\bwatch app\b|watchos|\bon your wrist\b"
@@ -262,7 +267,7 @@ def main() -> int:
     project = PROJECT.read_text(encoding="utf-8")
     build_numbers = re.findall(r"CURRENT_PROJECT_VERSION = ([^;]+);", project)
     versions = re.findall(r"MARKETING_VERSION = ([^;]+);", project)
-    require(bool(build_numbers) and set(build_numbers) == {"17"}, f"expected build 17, found {build_numbers}")
+    require(bool(build_numbers) and set(build_numbers) == {"18"}, f"expected build 18, found {build_numbers}")
     require(bool(versions) and set(versions) == {"1.0"}, f"expected version 1.0, found {versions}")
 
     review_doc = REVIEW_DOC.read_text(encoding="utf-8")
@@ -285,9 +290,13 @@ def main() -> int:
     require(EULA_URL in description, "App Store description metadata is missing the Standard EULA link")
     require(len(description.strip()) <= 4000, "App Store description exceeds the 4,000-character limit")
     require(len(notes.strip()) <= 4000, "App Review notes exceed the 4,000-character limit")
+    for name, limit in (("promotional-text.txt", 170), ("whats-new.txt", 4000), ("testflight-what-to-test.txt", 4000)):
+        path = METADATA_DIR / name
+        require(path.is_file(), f"app-store-metadata/en-US/{name} is missing")
+        require(len(path.read_text(encoding="utf-8").strip()) <= limit, f"{name} exceeds its {limit:,}-character limit")
     require(PRIVACY_URL == privacy_metadata, "Privacy Policy metadata URL is incorrect")
     for token in (
-        "Version 1.0 build 17",
+        "Version 1.0 build 18",
         "The Rise Pro Monthly",
         "The Rise Pro Annual",
         "therise_pro_monthly",
@@ -473,19 +482,25 @@ def main() -> int:
     # What the listing says. The description and any other listing text, and
     # every subscription's names and description, against UNDELIVERED_CLAIMS.
     listing_texts = {"the App Store description": description}
-    for extra in ("promotional-text.txt", "subtitle.txt", "keywords.txt", "whats-new.txt", "release-notes.txt"):
+    # testflight-what-to-test.txt is a note to testers, not the listing: it may
+    # say what a build does not include yet. Only its length is checked.
+    for extra in ("promotional-text.txt", "subtitle.txt", "keywords.txt", "whats-new.txt", "release-notes.txt",
+                  "promo-options.md"):
         if (METADATA_DIR / extra).is_file():
             listing_texts[f"app-store-metadata/en-US/{extra}"] = (METADATA_DIR / extra).read_text(encoding="utf-8")
     group_name = subscription_metadata.get("subscriptionGroupLocalization", {}).get("name", "")
     listing_texts["the subscription group name"] = group_name
+    subscription_labels = {"the subscription group name"}
     for product in products:
         for field in ("displayName", "description"):
             listing_texts[f"the {field} of {product.get('productId')}"] = product.get(field, "")
+            subscription_labels.add(f"the {field} of {product.get('productId')}")
     watch_target_in_project = re.search(
         r"SDKROOT = watchos|WATCHOS_DEPLOYMENT_TARGET|product-type\.application\.watchapp", project
     ) is not None
     for label, text in listing_texts.items():
-        for pattern, flags, why in UNDELIVERED_CLAIMS:
+        claims = UNDELIVERED_CLAIMS + (SUBSCRIPTION_ONLY_CLAIMS if label in subscription_labels else ())
+        for pattern, flags, why in claims:
             found = re.search(pattern, text, flags)
             require(found is None, f"{label} claims \"{found.group(0) if found else ''}\": {why}")
         watch_claim = re.search(WATCH_CLAIM, text, re.IGNORECASE)
@@ -1556,7 +1571,7 @@ def main() -> int:
     print("PASS: subscription disclosure, legal links, and localized-price bridge")
     if not args.skip_screenshots:
         print(f"PASS: all {len(expected_screenshots)} App Store and subscription review screenshots match this build and the generator")
-    print("PASS: version 1.0 build 17 and RevenueCat product identifiers")
+    print("PASS: version 1.0 build 18 and RevenueCat product identifiers")
     print("PASS: App Store metadata/IAP submission checklist")
     print("PASS: catch-log durability, export, and native container storage")
     print("PASS: subscription claims match shipped functionality")

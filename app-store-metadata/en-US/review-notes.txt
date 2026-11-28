@@ -1,46 +1,37 @@
-Version 1.0 build 17 addresses the October 12, 2026 review feedback for submission 80533227-abed-4218-b443-1cdef4bc50c7 (Guideline 2.1(b)). The Rise Subscriptions group and both auto-renewable subscriptions are now included in this submission, each with an App Review screenshot.
+Version 1.0 build 18 replaces build 17 and addresses the October 12, 2026 feedback for submission 80533227-abed-4218-b443-1cdef4bc50c7 (Guideline 2.1(b)). The Rise Subscriptions group and both auto-renewable subscriptions are included in this submission, each with an App Review screenshot. No account or login is required anywhere in the app.
 
 AUTO-RENEWABLE SUBSCRIPTIONS
-To locate the subscriptions:
-1. Launch The Rise. No account is required.
-2. Tap Pro in the bottom navigation.
-3. The Pro screen displays The Rise Pro Annual by default.
-4. Use the Monthly / Annual toggle to display The Rise Pro Monthly or The Rise Pro Annual.
-5. Tap Subscribe Monthly or Subscribe Annual to open Apple’s purchase confirmation.
-
-Before purchase, the Pro screen displays the selected subscription title, duration, localized StoreKit price, auto-renewal and cancellation disclosure, Restore Purchases, Privacy Policy, and Terms of Use.
-
-This App Review submission includes the iOS app version, the Rise Subscriptions subscription group, and both subscription products:
-• The Rise Pro Monthly — therise_pro_monthly — one month
-• The Rise Pro Annual — therise_pro_annual — one year
-
-Privacy Policy:
-https://mattbrown0406.github.io/TheRise/privacy.html
-
-Terms of Use (Apple Standard EULA):
-https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
-
-The App Store description includes the same Standard EULA link. Both subscription products include completed en-US localization, pricing and availability, product-specific App Review screenshots, and review notes.
+1. Launch The Rise and tap Pro in the bottom navigation.
+2. The Pro screen shows The Rise Pro Annual by default. Use the Monthly / Annual toggle to switch.
+3. Tap Subscribe Monthly or Subscribe Annual to open Apple's purchase confirmation.
+Before purchase the Pro screen shows the subscription title, duration, localized StoreKit price, auto-renewal and cancellation terms, Restore Purchases, Privacy Policy and Terms of Use.
+• The Rise Pro Monthly - therise_pro_monthly - one month
+• The Rise Pro Annual - therise_pro_annual - one year
+Privacy Policy: https://mattbrown0406.github.io/TheRise/privacy.html
+Terms of Use (Apple Standard EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 
 WHAT THE SUBSCRIPTION UNLOCKS
-The Rise Pro unlocks four features inside the app. Each is visible in a locked state before purchase and becomes usable immediately after:
-1. Flow history - Waters > tap a gauged river (Lower Deschutes, Middle Deschutes, Upper Deschutes, Metolius, Crooked River, Fall River) to expand it > Flow history. Shows the USGS gauge readings this device has recorded. This panel holds only real readings taken on this device, so on a first launch it shows the one reading just fetched; tapping Update again after the gauge moves adds the next point and the trend charts from two readings onward. Nothing is uploaded and no history is pre-loaded.
-2. Rating breakdown - Today > tap the rating circle, which is labelled "Why this rating?". The full numeric explanation behind a water's 1-10 score: season, time of day, water temperature, flow, clarity and local report signal.
-3. Fish this plan - Waters > tap any water to expand it > Fish This Plan. A staged plan for the current window. Also on the Today and Trip screens.
-4. Hatch ID assistant - Bugs > Hatch ID Assistant. Filters by size, colour, water type and behaviour.
+Four features, each visible in a locked state before purchase:
+1. Flow history - Waters > tap a gauged river (Lower Deschutes, Middle Deschutes, Upper Deschutes, Metolius, Crooked River, Fall River) > Flow history. It holds only readings this device has taken, so a first launch shows one reading.
+2. Rating breakdown - Today > tap the rating circle ("Why this rating?"). Season, time of day, water temperature, flow, wind, sky, clarity, hatches and local report signal.
+3. Fish this plan - Waters > tap any water > Fish This Plan. Also on Today and Trip.
+4. Hatch ID assistant - Bugs > Hatch ID Assistant, and Snap a bug below it. Snap a bug shows the user's photo so they can sample a colour and answer questions about size and shape. The photo is not analysed or uploaded, and the screen says so.
+After a purchase or a successful Restore Purchases, the app opens Today with a "Four things just unlocked" panel.
 
-Immediately after a completed purchase or a successful Restore Purchases, the app leaves the Pro screen and opens Today with a "Four things just unlocked" panel above the now-expanded rating breakdown. Each of the four rows carries a button that opens the feature it names.
+FREE FEATURES ADDED SINCE BUILD 17
+• Plan the week (Today): a seven-day outlook from the National Weather Service forecast.
+• Regulations (Waters > any water; Trip): a summary of the 2026 ODFW rules with links to ODFW. It is labelled as a summary, not the law.
+• On the water (Trip > On the water): a field view with one-tap "Fish on!" catch logging.
+• Alerts (Waters > save a water with the star > expand it > Alerts).
 
-The app requires no account. Water rankings, live USGS and NWS readings, the week planner, hatches, fly recommendations, the bug library, the catch log, and alerts for saved waters are free. Alerts are opt-in local notifications computed on the device (Waters > expand a saved water > Alerts); there is no push server, and notification permission is requested only when an alert is first turned on.
+PERMISSIONS, ALL OPTIONAL AND REQUESTED ONLY WHEN USED
+• Notifications: asked the first time an alert is turned on. Alerts are local notifications worked out on the device. There is no push server.
+• Background App Refresh: used only to read the public USGS river gauge for waters with a flow alert turned on.
+• Location (When In Use): Waters > Near Me, and Trip > On the water > "Which water am I on?". It stays on the device.
+• Camera and Photos: Log > New Entry > Photo, and Bugs > Snap a bug. Photos stay on the device.
+The app's only network traffic is anonymous reads of public USGS, National Weather Service and ODFW pages, plus Apple's purchase services.
 
 PHOTO PICKER
-To verify the catch-photo flow:
-1. Tap Log.
-2. Tap New Entry.
-3. Tap Choose File in the Photo field.
-4. Choose Camera or Photo Library and grant the requested permission.
-5. Select a photo and tap Save Catch. Water, species, fly and time are pre-filled from the current conditions; length, count and notes are optional.
+Log > New Entry > Choose File in the Photo field > Camera or Photo Library > Save Catch.
 
-This build includes NSCameraUsageDescription, NSPhotoLibraryUsageDescription, and NSLocationWhenInUseUsageDescription.
-
-All rankings, readings and hatch timing are calculated on America/Los_Angeles time, because every water in the app is in Central Oregon. A device in another time zone sees the same rating for the same water at the same moment.
+All ratings and times use America/Los_Angeles, because every water is in Central Oregon. In winter many waters correctly show "Closed season (ODFW)" or "Typically snowed in".

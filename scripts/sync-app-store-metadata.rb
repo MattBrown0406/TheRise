@@ -14,13 +14,20 @@ MANIFEST_PATH = File.join(METADATA_ROOT, "subscriptions.json")
 DESCRIPTION_PATH = File.join(METADATA_ROOT, "en-US", "description.txt")
 REVIEW_NOTES_PATH = File.join(METADATA_ROOT, "en-US", "review-notes.txt")
 PRIVACY_URL_PATH = File.join(METADATA_ROOT, "en-US", "privacy-url.txt")
+PROMOTIONAL_TEXT_PATH = File.join(METADATA_ROOT, "en-US", "promotional-text.txt")
+WHATS_NEW_PATH = File.join(METADATA_ROOT, "en-US", "whats-new.txt")
+TESTFLIGHT_NOTES_PATH = File.join(METADATA_ROOT, "en-US", "testflight-what-to-test.txt")
 API_BASE = "https://api.appstoreconnect.apple.com"
 
-options = { apply: false, version: "1.0" }
+options = { apply: false, version: "1.0", whats_new: false, testflight_build: nil }
 OptionParser.new do |parser|
-  parser.banner = "Usage: sync-app-store-metadata.rb [--apply] [--version 1.0]"
+  parser.banner = "Usage: sync-app-store-metadata.rb [--apply] [--version 1.0] [--whats-new] [--testflight-build 18]"
   parser.on("--apply", "Write the versioned metadata to App Store Connect") { options[:apply] = true }
   parser.on("--version VERSION", "App Store marketing version (default: 1.0)") { |value| options[:version] = value }
+  # App Store Connect has no "What's New" field on an app's first version, so
+  # it is only sent when asked for. It applies from the first update onward.
+  parser.on("--whats-new", "Also write whats-new.txt (updates only; a first version has no such field)") { options[:whats_new] = true }
+  parser.on("--testflight-build BUILD", "Also write testflight-what-to-test.txt to this build number's TestFlight notes") { |value| options[:testflight_build] = value }
 end.parse!
 
 class AppStoreConnectClient
@@ -110,6 +117,12 @@ manifest = JSON.parse(File.read(MANIFEST_PATH))
 description = File.read(DESCRIPTION_PATH).strip
 review_notes = File.read(REVIEW_NOTES_PATH).strip
 privacy_url = File.read(PRIVACY_URL_PATH).strip
+promotional_text = File.exist?(PROMOTIONAL_TEXT_PATH) ? File.read(PROMOTIONAL_TEXT_PATH).strip : nil
+whats_new = options[:whats_new] && File.exist?(WHATS_NEW_PATH) ? File.read(WHATS_NEW_PATH).strip : nil
+testflight_notes = options[:testflight_build] && File.exist?(TESTFLIGHT_NOTES_PATH) ? File.read(TESTFLIGHT_NOTES_PATH).strip : nil
+abort "promotional-text.txt is over 170 characters" if promotional_text && promotional_text.length > 170
+abort "whats-new.txt is over 4,000 characters" if whats_new && whats_new.length > 4000
+abort "testflight-what-to-test.txt is over 4,000 characters" if testflight_notes && testflight_notes.length > 4000
 locale = manifest.fetch("subscriptionGroupLocalization").fetch("locale")
 client = AppStoreConnectClient.new(
   key_id: ENV.fetch("ASC_KEY_ID"),
@@ -143,7 +156,25 @@ subscriptions_by_product_id = subscriptions.to_h { |item| [item.dig("attributes"
 
 operations = []
 operations << ["App Description", version_localization.dig("attributes", "description"), description]
+operations << ["Promotional text", version_localization.dig("attributes", "promotionalText"), promotional_text] if promotional_text
+operations << ["What's New", version_localization.dig("attributes", "whatsNew"), whats_new] if whats_new
 operations << ["App Review notes", review_detail.dig("attributes", "notes"), review_notes]
+
+# TestFlight "What to Test" belongs to one uploaded build, not to the version.
+beta_build = nil
+beta_localization = nil
+if testflight_notes
+  builds = client.get("/v1/builds?filter%5Bapp%5D=#{app['id']}&filter%5Bversion%5D=#{URI.encode_www_form_component(options[:testflight_build])}&limit=10").fetch("data")
+  beta_build = builds.first
+  if beta_build
+    beta_localizations = client.get("/v1/builds/#{beta_build['id']}/betaBuildLocalizations?limit=50").fetch("data")
+    beta_localization = beta_localizations.find { |item| item.dig("attributes", "locale") == locale }
+    operations << ["TestFlight What to Test (build #{options[:testflight_build]})", beta_localization&.dig("attributes", "whatsNew"), testflight_notes]
+  else
+    puts "NOTE: build #{options[:testflight_build]} is not in App Store Connect yet (still uploading or processing); TestFlight notes skipped."
+    testflight_notes = nil
+  end
+end
 operations << ["Privacy Policy URL", app_info_localization.dig("attributes", "privacyPolicyUrl"), privacy_url]
 operations << ["Subscription group localization", group_localization&.dig("attributes", "name"), manifest.dig("subscriptionGroupLocalization", "name")]
 
@@ -173,6 +204,32 @@ end
 
 if changed?(version_localization.fetch("attributes"), description: description)
   client.patch("/v1/appStoreVersionLocalizations/#{version_localization['id']}", resource("appStoreVersionLocalizations", version_localization["id"], description: description))
+end
+if promotional_text && changed?(version_localization.fetch("attributes"), promotionalText: promotional_text)
+  client.patch("/v1/appStoreVersionLocalizations/#{version_localization['id']}", resource("appStoreVersionLocalizations", version_localization["id"], promotionalText: promotional_text))
+end
+if whats_new && changed?(version_localization.fetch("attributes"), whatsNew: whats_new)
+  begin
+    client.patch("/v1/appStoreVersionLocalizations/#{version_localization['id']}", resource("appStoreVersionLocalizations", version_localization["id"], whatsNew: whats_new))
+  rescue StandardError => error
+    # A first version has no What's New; App Store Connect refuses the field.
+    puts "NOTE: What's New was not written (#{error.message[0, 200]}). This is expected for an app's first version."
+  end
+end
+if testflight_notes && beta_build
+  if beta_localization
+    if beta_localization.dig("attributes", "whatsNew") != testflight_notes
+      client.patch("/v1/betaBuildLocalizations/#{beta_localization['id']}", resource("betaBuildLocalizations", beta_localization["id"], whatsNew: testflight_notes))
+    end
+  else
+    client.post("/v1/betaBuildLocalizations", {
+      data: {
+        type: "betaBuildLocalizations",
+        attributes: { locale: locale, whatsNew: testflight_notes },
+        relationships: { build: { data: { type: "builds", id: beta_build["id"] } } }
+      }
+    })
+  end
 end
 if changed?(review_detail.fetch("attributes"), notes: review_notes)
   client.patch("/v1/appStoreReviewDetails/#{review_detail['id']}", resource("appStoreReviewDetails", review_detail["id"], notes: review_notes))
@@ -232,6 +289,9 @@ final_version_localization = client.get("/v1/appStoreVersionLocalizations/#{vers
 final_review_detail = client.get("/v1/appStoreReviewDetails/#{review_detail['id']}").fetch("data")
 raise "Description read-back is missing EULA" unless final_version_localization.dig("attributes", "description") == description
 raise "Review notes read-back mismatch" unless final_review_detail.dig("attributes", "notes") == review_notes
+if promotional_text && final_version_localization.dig("attributes", "promotionalText") != promotional_text
+  raise "Promotional text read-back mismatch"
+end
 
 puts JSON.pretty_generate(
   appId: app["id"],

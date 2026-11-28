@@ -1,21 +1,43 @@
-The Rise is a fly-fishing companion built for Central Oregon anglers.
+The Rise is a fly-fishing companion built for Central Oregon. It answers the three questions every trip starts with: where to fish, when, and what to tie on. It covers 62 local rivers, lakes, reservoirs and spring creeks, and it keeps working when the canyon takes your signal.
 
-Compare rivers, lakes, reservoirs, and spring creeks by fishability, prime windows, water conditions, hatch timing, and practical fly recommendations. The Rise helps you decide where to fish, what to pack, and what patterns are most likely to match the day.
+KNOW WHERE TO GO
+• A 1–10 fishability rating for every water, ranked for today
+• Live USGS gauge readings and National Weather Service forecasts where they exist. Every number is labelled measured or reference, so you can see what the app actually knows
+• The prime fishing window for each water, on Oregon time
+• Plan the week: a seven-day outlook for your home and saved waters, with the best day picked out
+• Typical winter road and snow closures are flagged, so a snowed-in lake is never the day's top pick
 
-Features include:
-• Daily fishability ratings on a 1–10 scale
-• Prime fishing windows based on conditions and hatch activity
-• Central Oregon water profiles for rivers, lakes, reservoirs, and spring creeks
-• Bug and hatch reference library with life stages
-• Artificial fly recommendations matched to bugs and conditions
-• Pack My Fly Box planning for dries, nymphs, streamers, and terrestrials
-• Saved waters and recently viewed waters
-• Catch log with fish, length, fly, water, notes, and photos, exportable as CSV
-• Offline-ready saved water data for low-service fishing days
-• Optional Pro tools: recorded flow history, the full rating breakdown, staged fishing plans, and the hatch ID assistant
+KNOW THE RULES
+• A plain-language summary of the 2026 ODFW regulations for each water: season, gear and harvest
+• Waters in a closed season are labelled and ranked last
+• Links straight to ODFW for the full rules and in-season changes
 
-The Rise is designed to make local fly-fishing decisions easier, especially for anglers who are still learning how weather, water clarity, hatches, and fly selection fit together.
+KNOW WHAT TO TIE ON
+• The hatches in season on each water, with flies matched to them
+• Pack My Fly Box for dries, nymphs, streamers and terrestrials
+• A bug library with life stages and the patterns that imitate each one
 
-Always check current Oregon fishing regulations and local conditions before heading out.
+ON THE WATER
+• A big-button field view for cold, wet hands: a prime-window countdown, the next fly to try, and one-tap "Fish on!" catch logging with undo
+• "Which water am I on?" finds the nearest water from your location
+• Saved readings stay available offline
 
+YOUR OWN FISHING
+• A catch log with species, length, fly, water, notes and photos, exportable as CSV
+• "Your water": the flows, times of day and flies that have worked for you on each water, learned from your own catches
+• Optional alerts for saved waters: when the flow comes into your range, or the evening before a great day. Alerts are worked out on your iPhone, with no account and nothing uploaded
+
+THE RISE PRO (OPTIONAL)
+• Flow history: every gauge reading your device takes, charted
+• Rating breakdown: the numbers behind each score
+• Fish This Plan: a staged plan for the current window
+• Hatch ID assistant, including Snap a bug: photograph an insect, sample its colour, answer a few questions, and see likely matches and the flies that imitate them
+
+The Rise Pro is a monthly or annual auto-renewing subscription. Payment is charged to your Apple Account at confirmation of purchase. It renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your App Store account settings.
+
+No account. No ads. Your catch log and photos stay on your device.
+
+Regulation summaries are a guide, not the law. Always check current Oregon fishing regulations and local conditions before you fish.
+
+Privacy Policy: https://mattbrown0406.github.io/TheRise/privacy.html
 Terms of Use (Apple Standard EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/

@@ -34,3 +34,6 @@ app-store-screenshots/raw/
 
 # Local agent settings and worktrees.
 .claude/
+
+# Xcode archives made by scripts/upload-testflight.sh
+/build/

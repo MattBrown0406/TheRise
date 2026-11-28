@@ -182,6 +182,47 @@ then unverified and must be run on a Mac before submission:
 python3 scripts/verify-release-readiness.py --skip-native
 ```
 
+## TestFlight and the store listing
+
+Everything Apple shows about the app lives in `app-store-metadata/en-US/`:
+
+| File | Where it goes | Limit |
+| --- | --- | --- |
+| `description.txt` | App Store description | 4,000 |
+| `promotional-text.txt` | Promotional text (editable without a new build) | 170 |
+| `whats-new.txt` | What's New in This Version (updates only) | 4,000 |
+| `review-notes.txt` | App Review notes | 4,000 |
+| `testflight-what-to-test.txt` | TestFlight "What to Test" for one build | 4,000 |
+| `promo-options.md` | Alternate promotional lines, subtitle and keyword ideas | not synced |
+
+The release checks hold each file to its limit and to `UNDELIVERED_CLAIMS`.
+
+Both steps need a Mac with Xcode and an App Store Connect API key
+(`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_PATH`). The key stays on that machine.
+
+```bash
+scripts/upload-testflight.sh
+```
+
+runs the native tests and the release checks, archives the app, refuses to
+upload if the archived page differs from the tested one, and uploads the build.
+`--archive-only` stops before the upload.
+
+```bash
+ruby scripts/sync-app-store-metadata.rb --testflight-build 18
+```
+
+is a dry run that prints what would change; add `--apply` to write it. It
+pushes the description, promotional text, review notes, privacy URL and
+subscription text, and with `--testflight-build` the TestFlight notes for that
+build once Apple has finished processing it. `--whats-new` also sends
+`whats-new.txt`; App Store Connect has no such field on an app's first
+version, so leave it off until 1.0 has been approved and an update is open.
+
+The build number is `CURRENT_PROJECT_VERSION` in the Xcode project and is
+checked by the release checks; raise both together. A TestFlight build made
+before the Watch target is added (`docs/watch-app.md`) is the iPhone app alone.
+
 ## App Store screenshots
 
 Any change to `the-rise-app.html` invalidates the screenshots. Regenerate them:
@@ -736,9 +777,12 @@ mention of alerts or the planner in `PRO_FEATURES`.
 What the listing may not say is one list, `UNDELIVERED_CLAIMS` in
 `scripts/verify-release-readiness.py`, checked against the description, any
 promotional text, subtitle or keywords file beside it, and every subscription's
-name and description: alerts (free, so not a selling point), push (there is no
-server), AI, recognition (Snap a bug is photo-assisted), radar, and guide or
-fly-shop reports (only ODFW's pages are read). The Apple Watch app may be named
+name and description: push (there is no server), AI, recognition (Snap a bug is
+photo-assisted), radar, and guide or fly-shop reports (only ODFW's pages are
+read). Alerts, the week planner and the regulations summary are real, free
+features, so the listing may describe them, but a subscription's own name and
+description may not (`SUBSCRIPTION_ONLY_CLAIMS`): that would sell a Pro buyer
+something every user already has. The Apple Watch app may be named
 only once its target is in `TheRise.xcodeproj`. Add to the list when a feature
 is cut; take from it only when the feature ships.
 
@@ -750,7 +794,7 @@ cover Snap a bug photos, the location kept on the device and the background
 gauge read for flow alerts.
 
 The App Store Connect metadata, in-app purchase submission steps, reviewer notes,
-and rejection-response copy for version 1.0 build 17 are in
+and rejection-response copy for version 1.0 build 18 are in
 [`docs/app-store-review.md`](docs/app-store-review.md).
 
 ## RevenueCat setup

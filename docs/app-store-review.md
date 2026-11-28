@@ -1,4 +1,4 @@
-# App Store review checklist — Version 1.0 (Build 17)
+# App Store review checklist — Version 1.0 (Build 18)
 
 Submission `80533227-abed-4218-b443-1cdef4bc50c7` has now been rejected under
 Guideline 2.1(b) for the same reason on build 7 (August 12, 2026) and build 16
@@ -17,7 +17,7 @@ produces the same rejection, which is what happened to builds 5, 7 and 16.
 
 Do not press **Submit for Review** unless the submission lists **four items**:
 
-1. iOS App 1.0 (build 17)
+1. iOS App 1.0 (build 18)
 2. Rise Subscriptions (subscription group)
 3. The Rise Pro Monthly — `therise_pro_monthly`
 4. The Rise Pro Annual — `therise_pro_annual`
@@ -26,10 +26,10 @@ If it lists only the app version, stop.
 
 ## Step by step in App Store Connect
 
-### 1. Upload build 17
+### 1. Upload build 18
 
 In Xcode on the Mac Mini (`~/Developer/TheRise`): select the TheRise target →
-**General** → **Identity** → set **Build** to `17` (Apple already has 16) →
+**General** → **Identity** → confirm **Build** reads `18` (the project is already set; Apple has 16 and may have 17) →
 **Product → Archive** → **Distribute App** → **App Store Connect**. Wait for the
 processing email.
 
@@ -54,9 +54,9 @@ Each subscription's status must read **Ready to Submit**. While any says
 **Missing Metadata**, the **Add for Review** button does not appear — which is
 the usual reason it "isn't there".
 
-### 3. Put build 17 on the version
+### 3. Put build 18 on the version
 
-**Apps → The Rise → iOS App → 1.0** → **Build** section → select build 17 →
+**Apps → The Rise → iOS App → 1.0** → **Build** section → select build 18 →
 **Save**. Paste `app-store-metadata/en-US/review-notes.txt` into **App Review
 Information → Notes**.
 
@@ -142,10 +142,10 @@ Send after the four-item submission is in:
 ```text
 Hello,
 
-Thank you for the review. Version 1.0 build 17 is now submitted together with
+Thank you for the review. Version 1.0 build 18 is now submitted together with
 its In-App Purchases. The submission includes:
 
-- iOS app version 1.0 (build 17)
+- iOS app version 1.0 (build 18)
 - The Rise Subscriptions subscription group
 - The Rise Pro Monthly (therise_pro_monthly), auto-renewable, one month
 - The Rise Pro Annual (therise_pro_annual), auto-renewable, one year

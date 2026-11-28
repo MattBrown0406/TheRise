@@ -1,0 +1,15 @@
+Build 18 is a large update. Everything works without an account.
+
+Please try:
+1. Today: check the rating and prime window for your home water. Open "Plan the week" and see whether the best day looks right.
+2. Waters: expand a few waters and read the Regulations block. Tell us about any rule that is wrong or unclear. Closed-season and snowed-in waters should be labelled and ranked last.
+3. Alerts: save a water with the star, expand it, and turn on a flow alert or a great-day alert. Allow notifications when asked. Tell us if an alert arrives late, twice, or not at all.
+4. Trip > On the water: check the countdown, tap "Not working - next fly", and log a catch with "Fish on!". Try Undo and Add details. Try "Which water am I on?" at the river.
+5. Log: add a catch with a photo, edit it, delete it (Delete now takes two taps), and export the CSV.
+6. Bugs > Snap a bug (Pro): take a photo of an insect, tap its body to sample the colour, and answer the questions.
+7. Pro: the price should load, and Restore Purchases should work.
+
+Known limits in this build:
+• The Apple Watch app is not included yet.
+• Regulations are a summary of the 2026 ODFW rules. Eleven smaller waters are marked "Verify with ODFW".
+• Flow alerts depend on iOS running Background App Refresh, so timing varies.
