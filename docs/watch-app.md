@@ -338,6 +338,31 @@ the Log card says "Logged on Apple Watch". Editing one keeps both.
     --online`. Consider adding checks that the Watch target exists and its
     versions match, once it does.
 
+### Simulator caveats
+
+Two things do not behave in Simulator as they do on devices; neither is a
+bug in the app.
+
+- **`transferUserInfo` between paired simulators is often not delivered.**
+  A catch logged on the Watch simulator can sit at "Unsynced: 1" for good,
+  and the `catchesSaved` acknowledgement may never come back. Test catch
+  sync on a real iPhone and Watch - the checklist below.
+- **The flow check never runs on its own in Simulator.** iOS does not launch
+  a `BGAppRefreshTask` there on any schedule. To run it, set at least one
+  flow alert with notifications allowed (the app submits the request when
+  the rules are saved, and again each time it goes to the background), pause
+  TheRise in the debugger and enter:
+
+  ```
+  e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"com.mattbrown.therise.flowcheck"]
+  ```
+
+  then resume. If the Simulator in use refuses the request itself
+  (`BGTaskScheduler.submit` throws "unavailable" there, which
+  `scheduleFlowCheck()` swallows), there is nothing for the command to
+  launch; run it on a device attached to Xcode instead, where it works the
+  same way.
+
 ## App Store Connect
 
 - The Watch app ships **inside the iPhone app's binary**. There is no

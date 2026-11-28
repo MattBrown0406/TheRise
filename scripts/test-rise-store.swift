@@ -187,6 +187,54 @@ assert(RiseAlerts.usgsURL(site: "14103000")?.absoluteString == "https://waterser
        "the request is the public USGS instantaneous-values URL")
 assert(RiseAlerts.usgsURL(site: "bad") == nil, "an invalid site never becomes a URL")
 
+group("One USGS request covers every alert gauge")
+assert(RiseAlerts.usgsURL(sites: ["14103000", "14091500"])?.absoluteString == "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000,14091500&parameterCd=00060&siteStatus=all",
+       "the gauges go out as one comma-separated list")
+assert(RiseAlerts.usgsURL(sites: ["14103000", "bad", "14103000", "14080500&sites=1", "14080500"])?.absoluteString == "https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000,14080500&parameterCd=00060&siteStatus=all",
+       "an invalid or repeated site is left out")
+let noSites: [String] = []
+assert(RiseAlerts.usgsURL(sites: noSites) == nil && RiseAlerts.usgsURL(sites: ["bad", ""]) == nil, "with no valid site there is no request")
+let manySites: [String] = (0..<120).map { "\(14000000 + $0)" }
+let manySitesURL: String = RiseAlerts.usgsURL(sites: manySites)?.absoluteString ?? ""
+assert(manySitesURL.contains("sites=14000000,") && manySitesURL.contains(",14000099&") && !manySitesURL.contains("14000100"), "never more gauges than USGS takes in one request")
+func gaugeSeries(site: String?, name: String? = nil, code: String = "00060", value: String, dateTime: String) -> String {
+    var head = ""
+    if let site = site {
+        head += #""sourceInfo":{"siteName":"A GAUGE","siteCode":[{"value":"\#(site)","network":"NWIS","agencyCode":"USGS"}]},"#
+    }
+    if let name = name {
+        head += #""name":"\#(name)","#
+    }
+    let body = #""variable":{"variableCode":[{"value":"\#(code)"}],"noDataValue":-999999.0},"values":[{"value":[{"value":"\#(value)","dateTime":"\#(dateTime)"}]}]"#
+    return "{" + head + body + "}"
+}
+func gaugesBody(_ series: [String]) -> Data {
+    let json = #"{"value":{"timeSeries":["# + series.joined(separator: ",") + "]}}"
+    return json.data(using: .utf8)!
+}
+let gaugeTime = "2026-11-18T11:45:00.000-08:00"
+let severalGauges = RiseAlerts.parseUsgsFlows(gaugesBody([
+    gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime),
+    gaugeSeries(site: "14091500", code: "00010", value: "9.5", dateTime: gaugeTime),
+    gaugeSeries(site: "14091500", value: "1310", dateTime: gaugeTime),
+    gaugeSeries(site: "14080500", value: "-999999", dateTime: gaugeTime),
+    gaugeSeries(site: "14076500", value: "850", dateTime: "2026-11-18T01:00:00.000-08:00"),
+    gaugeSeries(site: nil, name: "USGS:14092500:00060:00000", value: "5020", dateTime: gaugeTime),
+    gaugeSeries(site: nil, value: "77", dateTime: gaugeTime),
+    gaugeSeries(site: "14103000", value: "9999", dateTime: gaugeTime)
+]), now: usgsNow)
+assert(severalGauges["14103000"]?.cfs == 4160 && severalGauges["14091500"]?.cfs == 1310, "each gauge gets its own reading, whatever order the series come in")
+assert(severalGauges["14103000"]?.observedAt == pacificDate(gaugeTime), "with the time USGS measured it")
+assert(severalGauges["14080500"] == nil, "a gauge reporting no data has no reading")
+assert(severalGauges["14076500"] == nil, "nor has one whose last value is eleven hours old")
+assert(severalGauges["14092500"]?.cfs == 5020, "a series that names its gauge only in its name is still read")
+assert(severalGauges.count == 3, "a series that does not say which gauge it is from is never guessed at (\(severalGauges.keys.sorted()))")
+let oneGauge = RiseAlerts.parseUsgsFlows(gaugesBody([gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime)]), now: usgsNow)
+assert(oneGauge.count == 1 && oneGauge["14103000"]?.cfs == 4160, "one gauge reads the same way")
+assert(RiseAlerts.parseUsgsFlow(gaugesBody([gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime)]), now: usgsNow)?.cfs == 4160, "and the single-gauge reader agrees on the same body")
+assert(RiseAlerts.parseUsgsFlows("not json".data(using: .utf8)!, now: usgsNow).isEmpty, "a garbage body is no reading for any gauge")
+assert(RiseAlerts.parseUsgsFlows(#"{"value":{"timeSeries":[]}}"#.data(using: .utf8)!, now: usgsNow).isEmpty, "nor is an empty series")
+
 group("Flow alerts fire on entering the range, at most once a day")
 let range = RiseFlowRule(min: 3500, max: 5000)
 let morning = pacificDate("2026-11-18T08:00:00.000-08:00")
@@ -311,6 +359,11 @@ assert(RisePrimeWindow.status(eveningWindow, now: iso("2026-06-22T04:30:00Z")).s
 assert(RisePrimeWindow.status(eveningWindow, now: iso("2026-06-22T03:59:30Z")).text == "Prime window ends in 1m", "the last seconds read as a minute, never zero")
 assert(RisePrimeWindow.status(RiseWatchWindow(startHour: 11, endHour: 15), now: iso("2026-12-01T18:00:00Z")).range == "11 AM-3 PM Pacific", "the range is printed on Oregon's clock")
 assert(RisePrimeWindow.status(nil, now: catchTime).state == .unknown, "a wind-decided window says so instead of counting down")
+assert(RiseWatchWindow(startHour: 0, endHour: 24).isUsable && RiseWatchWindow(startHour: 18, endHour: 21).isUsable, "hours on a 24-hour clock, start before end, are a window")
+assert(!RiseWatchWindow(startHour: -1, endHour: 5).isUsable && !RiseWatchWindow(startHour: 20, endHour: 25).isUsable, "an hour off the clock is not")
+assert(!RiseWatchWindow(startHour: 15, endHour: 11).isUsable && !RiseWatchWindow(startHour: 9, endHour: 9).isUsable, "nor is a window that ends at or before its start")
+assert(RisePrimeWindow.status(RiseWatchWindow(startHour: 15, endHour: 11), now: catchTime).state == .unknown, "an unusable window never counts down")
+assert(RisePrimeWindow.status(RiseWatchWindow(startHour: Int.max, endHour: Int.max), now: catchTime).state == .unknown, "and hours that would overflow never reach the arithmetic")
 
 group("Watch: which water am I on?")
 func packWater(_ id: String, lat: Double?, lon: Double?) -> RiseWatchWater {
@@ -470,6 +523,22 @@ let decodedPack = RiseWatchPack.decode(pageJSON.data(using: .utf8)!)
 assert(decodedPack?.waters.map { $0.id } == ["crooked", "hosmer"], "the page's pack decodes; a bad or repeated water is dropped (\(decodedPack?.waters.map { $0.id } ?? []))")
 assert(decodedPack?.waters.first?.planner?.days.last?.score == nil && decodedPack?.waters.first?.planner?.best?.score == 8.4, "a snowed-in day stays unscored")
 assert(decodedPack?.waters.last?.primeWindow == nil && decodedPack?.waters.last?.usgsSite == nil, "a lake's wind-decided window and missing gauge survive as nil")
+assert(decodedPack?.waters.first?.primeWindow == RiseWatchWindow(startHour: 11, endHour: 15), "a real prime window survives")
+func windowPack(_ window: String) -> RiseWatchPack? {
+    let head = #"{"version":1,"generatedAt":"2026-11-18T14:00:00.000Z","pacificDate":"2026-11-18","waters":[{"id":"crooked","name":"Crooked River","type":"River","primeWindow":"#
+    let json = head + window + "}]}"
+    return RiseWatchPack.decode(json.data(using: .utf8)!)
+}
+let keptWindowPack = windowPack(#"{"startHour":6,"endHour":10}"#)
+assert(keptWindowPack?.waters.first?.primeWindow == RiseWatchWindow(startHour: 6, endHour: 10), "the helper's pack decodes with its window")
+let lateWindowPack = windowPack(#"{"startHour":20,"endHour":25}"#)
+assert(lateWindowPack != nil && lateWindowPack?.waters.first?.primeWindow == nil, "a window past midnight is dropped, the water kept")
+let backwardsWindowPack = windowPack(#"{"startHour":15,"endHour":11}"#)
+assert(backwardsWindowPack != nil && backwardsWindowPack?.waters.first?.primeWindow == nil, "a window that ends before it starts is dropped")
+let hugeWindowPack = windowPack(#"{"startHour":9007199254740993,"endHour":9007199254740994}"#)
+assert(hugeWindowPack != nil && hugeWindowPack?.waters.first?.primeWindow == nil, "hours large enough to overflow are dropped, not multiplied")
+let negativeWindowPack = windowPack(#"{"startHour":-3,"endHour":4}"#)
+assert(negativeWindowPack != nil && negativeWindowPack?.waters.first?.primeWindow == nil, "a negative hour is dropped")
 assert(RiseWatchPack.decode(#"{"version":9,"generatedAt":"2026-11-18T14:00:00.000Z","waters":[]}"#.data(using: .utf8)!) == nil, "a pack from a newer, unknown version is refused")
 assert(RiseWatchPack.decode("nonsense".data(using: .utf8)!) == nil, "garbage is no pack")
 let packContext = RiseWatchTransfer.applicationContext(packJSON: pageJSON)
@@ -692,6 +761,25 @@ let partialAccess = RiseWatchAccess(label: "Road", typical: "Typically closed", 
 assert(!partialAccess.isSnowedIn(on: iso("2026-12-10T19:00:00.000Z")), "a partial closure is never snowed in")
 let windowless = RiseWatchAccess(label: "Road", typical: "Typically closed", from: nil, to: nil, partial: nil, snowedIn: true)
 assert(windowless.isSnowedIn(on: iso("2026-12-10T19:00:00.000Z")), "with no usable window, the phone's word is kept")
+
+group("Native fetches stay on their allow-list, on the first hop and after a redirect")
+let fetchHosts: Set<String> = ["waterservices.usgs.gov", "www.myodfw.com"]
+func fetchAllowed(_ text: String) -> Bool {
+    RiseWatchValidation.isAllowedFetchURL(URL(string: text), hosts: fetchHosts)
+}
+assert(fetchAllowed("https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000"), "an https URL on the list is allowed")
+assert(fetchAllowed("https://WWW.MYODFW.COM/fishing"), "the host is compared without case")
+assert(fetchAllowed("https://waterservices.usgs.gov:443/nwis/iv/"), "the default port may be spelled out")
+assert(!fetchAllowed("http://waterservices.usgs.gov/nwis/iv/"), "plain http is refused")
+assert(!fetchAllowed("https://example.com/nwis/iv/"), "a host off the list is refused")
+assert(!fetchAllowed("https://waterservices.usgs.gov.example.com/"), "as is a host that only starts like one on it")
+assert(!fetchAllowed("https://waterservices.usgs.gov:8443/nwis/iv/"), "another port is refused")
+assert(!fetchAllowed("https://user:secret@waterservices.usgs.gov/nwis/iv/"), "credentials in the URL are refused")
+assert(!fetchAllowed("https://waterservices.usgs.gov@example.com/"), "a host hidden behind a user name is refused")
+assert(!fetchAllowed("file:///etc/passwd"), "a file URL is refused")
+assert(!RiseWatchValidation.isAllowedFetchURL(nil, hosts: fetchHosts), "no URL is refused")
+assert(RiseWatchValidation.isAllowedFetchURL(RiseUsgs.url(site: "14103000"), hosts: RiseUsgs.allowedHosts), "the Watch's own USGS request passes its own rule")
+assert(!RiseWatchValidation.isAllowedFetchURL(URL(string: "https://api.weather.gov/points/44.05,-121.31"), hosts: RiseUsgs.allowedHosts), "and the Watch follows a redirect nowhere else")
 
 print("\n\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

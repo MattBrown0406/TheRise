@@ -17,9 +17,12 @@ struct RiseOnWaterAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable {
         var waterId: String
         var waterName: String
-        /// "before", "during", "after" or "unknown" - as the page computed it
-        /// when it posted. The views also check the dates against the clock,
-        /// because the phone may be locked when a boundary passes.
+        /// "before", "during", "after", "closed" or "unknown" - as the page
+        /// computed it when it posted. The views also check the dates against
+        /// the clock, because the phone may be locked when a boundary passes.
+        /// "closed" is a water with no window to count: closed by ODFW season
+        /// or typically snowed in. Anything unrecognised is drawn from the
+        /// dates alone.
         var primeWindowState: String
         var primeWindowStart: Date?
         var primeWindowEnd: Date?
@@ -32,6 +35,10 @@ struct RiseOnWaterAttributes: ActivityAttributes {
         var tempSource: String
         var nextFly: String
         var fishToday: Int
+        /// The page's own words for a "closed" water ("Closed season (ODFW)",
+        /// "Typically snowed in"), shown in place of the countdown. nil in
+        /// every other state. Optional, so a state encoded without it decodes.
+        var closedLabel: String?
     }
 
     /// Fixed for the life of the activity.
@@ -48,6 +55,12 @@ extension RiseOnWaterAttributes.ContentState {
         case "reference": return "reference"
         default: return ""
         }
+    }
+
+    /// What a "closed" water shows where the countdown would be.
+    var closedText: String {
+        guard let label = closedLabel, !label.isEmpty else { return "Closed" }
+        return label
     }
 
     var flowLabel: String {

@@ -149,14 +149,31 @@ enum RiseNotifications {
         }
     }
 
-    /// Reads each alert-enabled gauge once and posts a notification for a
-    /// water whose flow has just moved into the angler's range. Returns false
-    /// if the run was cut short.
+    /// Reads every alert-enabled gauge in one USGS request and posts a
+    /// notification for a water whose flow has just moved into the angler's
+    /// range. One short request, not one per water: a background refresh
+    /// gets about thirty seconds, and gauge after gauge on a poor signal
+    /// spent it on the first waters and never reached the rest. Returns
+    /// false if the run was cut short.
     @discardableResult
     static func runFlowCheck(now: Date = Date()) async -> Bool {
         let rules = RiseAlerts.loadRules().filter { $0.flow != nil && RiseAlerts.isValidSiteId($0.site) }
         guard !rules.isEmpty else { return true }
         guard await canDeliver() else { return true }
+        guard let url = RiseAlerts.usgsURL(sites: rules.map { $0.site }) else { return true }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // No answer, or an error status, is no reading for any water.
+        var readings: [String: RiseFlowReading] = [:]
+        if let fetched = try? await URLSession.shared.data(for: request) {
+            let (data, response) = fetched
+            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                readings = RiseAlerts.parseUsgsFlows(data, now: now)
+            }
+        }
 
         var state = RiseAlerts.loadFlowState()
         var completed = true
@@ -165,17 +182,7 @@ enum RiseNotifications {
                 completed = false
                 break
             }
-            guard let flow = rule.flow, let url = RiseAlerts.usgsURL(site: rule.site) else { continue }
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let fetched = try? await URLSession.shared.data(for: request) else { continue }
-            let (data, response) = fetched
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let reading = RiseAlerts.parseUsgsFlow(data, now: now) else {
-                continue
-            }
+            guard let flow = rule.flow, let reading = readings[rule.site] else { continue }
             let key = RiseAlerts.flowStateKey(waterId: rule.waterId, flow: flow)
             let decision = RiseAlerts.flowDecision(flow: flow, reading: reading, previous: state[key], now: now)
             state[key] = decision.state

@@ -40,15 +40,23 @@ final class RiseWatchLocator: NSObject, CLLocationManagerDelegate {
             guard waiting.count == 1 else { return }
             if manager.authorizationStatus == .notDetermined {
                 // The answer arrives in locationManagerDidChangeAuthorization.
+                // No timeout yet: the clock must not run while the angler is
+                // still reading the permission prompt.
                 manager.requestWhenInUseAuthorization()
             } else {
                 manager.requestLocation()
+                armTimeout()
             }
-            timeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: Self.timeoutNanoseconds)
-                guard !Task.isCancelled else { return }
-                self?.finish(nil)
-            }
+        }
+    }
+
+    /// Starts the wait for a fix. Only ever called beside requestLocation().
+    private func armTimeout() {
+        timeoutTask?.cancel()
+        timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.timeoutNanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.finish(nil)
         }
     }
 
@@ -65,6 +73,7 @@ final class RiseWatchLocator: NSObject, CLLocationManagerDelegate {
         switch status {
         case .authorizedWhenInUse, .authorizedAlways:
             manager.requestLocation()
+            armTimeout()
         case .denied, .restricted:
             finish(nil)
         default:

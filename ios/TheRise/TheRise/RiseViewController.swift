@@ -18,6 +18,31 @@ final class RiseScriptMessageProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// URLSession follows a redirect to any host unless the task's delegate
+/// refuses it, so checking the allow-list on the first hop alone let an
+/// allowed host send the data bridge anywhere. This is handed to each bridge
+/// request and holds every redirect to the same rule as the first URL. A
+/// refused redirect ends the request on the redirect's own 3xx status, which
+/// the page is told is an error.
+final class RiseFetchRedirectGuard: NSObject, URLSessionTaskDelegate {
+    private let allowedHosts: Set<String>
+
+    init(allowedHosts: Set<String>) {
+        self.allowedHosts = allowedHosts
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        let allowed = RiseWatchValidation.isAllowedFetchURL(request.url, hosts: allowedHosts)
+        completionHandler(allowed ? request : nil)
+    }
+}
+
 final class RiseViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, PurchasesDelegate {
     private let photoSchemeHandler = RisePhotoSchemeHandler()
 
@@ -457,7 +482,10 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
 
     /// The only hosts the web layer may ask the container to fetch. The bridge
     /// used to relay any http(s) URL the page handed it, which made it a general
-    /// purpose proxy sitting inside the app.
+    /// purpose proxy sitting inside the app. The rule itself - https, one of
+    /// these hosts, the default port, no credentials - is
+    /// RiseWatchValidation.isAllowedFetchURL (Foundation-only, so it is
+    /// tested), and RiseFetchRedirectGuard applies it to every redirect too.
     private static let allowedFetchHosts: Set<String> = [
         "waterservices.usgs.gov",
         "api.weather.gov",
@@ -470,9 +498,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
               let requestId = payload["id"] as? String,
               let urlString = payload["url"] as? String,
               let url = URL(string: urlString),
-              url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased(),
-              Self.allowedFetchHosts.contains(host) else {
+              RiseWatchValidation.isAllowedFetchURL(url, hosts: Self.allowedFetchHosts) else {
             sendDataFetchResult(
                 id: (message.body as? [String: Any])?["id"] as? String ?? "",
                 statusCode: 0,
@@ -482,6 +508,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
             return
         }
 
+        let redirectGuard = RiseFetchRedirectGuard(allowedHosts: Self.allowedFetchHosts)
         Task {
             do {
                 var request = URLRequest(url: url)
@@ -489,7 +516,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
                 request.setValue("The Rise iOS/1.0 (Central Oregon fly-fishing companion)", forHTTPHeaderField: "User-Agent")
                 request.setValue("*/*", forHTTPHeaderField: "Accept")
 
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await URLSession.shared.data(for: request, delegate: redirectGuard)
                 let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
                 // Lossy, not optional: a page with one byte that is not UTF-8
                 // (a Windows-1252 apostrophe pasted into ODFW's CMS) used to

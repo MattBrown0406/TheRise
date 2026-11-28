@@ -74,12 +74,24 @@ Exit does.
    - When asked, **Activate** the new scheme, then switch back to `TheRise`.
    - Embed in Application: `TheRise` (Xcode adds the *Embed Foundation
      Extensions* build phase).
-3. **Match versions.** In the new target's Build Settings set
-   `IPHONEOS_DEPLOYMENT_TARGET = 17.0`, and `MARKETING_VERSION` /
-   `CURRENT_PROJECT_VERSION` to the app's values. An extension whose version
-   differs from its app is rejected at upload, and
+3. **Match versions and concurrency.** In the new target's Build Settings set
+   `IPHONEOS_DEPLOYMENT_TARGET = 17.0`, `SWIFT_VERSION = 5.0`, and
+   `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` to the app's values. An
+   extension whose version differs from its app is rejected at upload, and
    `scripts/verify-release-readiness.py` reads every
    `CURRENT_PROJECT_VERSION` in the project and requires them all to match.
+   **Concurrency:** newer Xcode templates create targets with
+   `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and
+   `SWIFT_APPROACHABLE_CONCURRENCY = YES`. The pending sources are written
+   for nonisolated-by-default Swift 5, and `RiseOnWaterAttributes.swift`
+   compiles into **both** the TheRise target and this extension: with the
+   template's defaults its `ContentState` would be main-actor-isolated in the
+   extension and not in the app, and ActivityKit encodes and decodes it off
+   the main actor. Set **Default Actor Isolation** to **nonisolated** and
+   **Approachable Concurrency** to **No** - or delete both settings if the
+   template added them - for the `RiseOnWater` target, exactly as
+   [`watch-app.md`](watch-app.md) step 3 does for the Watch target, and check
+   the TheRise target has neither set to the new defaults either.
 4. **Replace the template.** Delete the Swift files Xcode generated in the
    `RiseOnWater` group (the bundle, the widget, the Live Activity and its
    attributes). Drag in from `ios/pending/LiveActivity/`:

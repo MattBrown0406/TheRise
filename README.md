@@ -429,9 +429,11 @@ into the range, at most once per water per Pacific day; great-day notifications
 are named `greatday.<water>.<date>` so a newer plan replaces an older one.
 `RiseNotifications.swift` carries them out with UNUserNotificationCenter and a
 `BGAppRefreshTask` (`com.mattbrown.therise.flowcheck`, registered in
-`AppDelegate` before launch finishes). iOS decides when a background refresh
-runs, and does not run it at all with Background App Refresh off, so flow
-alerts are best-effort and the editor says so.
+`AppDelegate` before launch finishes). A check reads every alert gauge in one
+USGS request (`sites=a,b,c`, 10-second timeout), so a slow first gauge cannot
+use up the background budget before the later waters are read. iOS decides
+when a background refresh runs, and does not run it at all with Background App
+Refresh off, so flow alerts are best-effort and the editor says so.
 
 ## Data honesty
 

@@ -76,6 +76,21 @@ enum RiseWatchValidation {
         return site.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.decimalDigits.contains($0) }
     }
 
+    /// Where a native fetch may go, on the first hop and after any redirect:
+    /// https, a host on the list, the default port and no credentials in the
+    /// URL. The iPhone's data bridge and the Watch's USGS read both ask here.
+    static func isAllowedFetchURL(_ url: URL?, hosts: Set<String>) -> Bool {
+        guard let url = url,
+              url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(),
+              hosts.contains(host) else {
+            return false
+        }
+        return true
+    }
+
     /// Plain single-line text of bounded length.
     static func clean(_ text: String, limit: Int = 80) -> String {
         let flattened = text
@@ -217,6 +232,13 @@ struct RiseWatchWindow: Codable, Equatable {
     /// Hours on a 24-hour Pacific clock, as primeWindowHours() returns them.
     var startHour: Int
     var endHour: Int
+
+    /// Both hours on a 24-hour clock and the start before the end. Anything
+    /// else in a pack is not a window: the hours are multiplied into seconds,
+    /// and an Int straight from JSON must never get the chance to overflow.
+    var isUsable: Bool {
+        (0...24).contains(startHour) && (0...24).contains(endHour) && startHour < endHour
+    }
 }
 
 struct RiseWatchPlannerDay: Codable, Equatable {
@@ -489,7 +511,19 @@ struct RiseWatchWater: Codable, Equatable, Identifiable {
 extension RiseWatchWater {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Every chain is worked out here, into a typed local, so the long
+        // initializer call below is nothing but plain arguments.
         let site: String? = container.optionalValue(.usgsSite)
+        let usgsSite: String? = site.flatMap { RiseWatchValidation.isValidSiteId($0) ? $0 : nil }
+        let rawFlies: [String] = container.value(.flies, or: [String]())
+        let cleanFlies: [String] = rawFlies.map { RiseWatchValidation.clean($0, limit: 60) }.filter { !$0.isEmpty }
+        let flies: [String] = Array(cleanFlies.prefix(10))
+        let rawHatches: [String] = container.value(.hatches, or: [String]())
+        let cleanHatches: [String] = rawHatches.map { RiseWatchValidation.clean($0, limit: 40) }
+        let hatches: [String] = Array(cleanHatches.prefix(6))
+        // An unusable window is dropped, and reads as "no window".
+        let window: RiseWatchWindow? = container.optionalValue(.primeWindow)
+        let primeWindow: RiseWatchWindow? = window.flatMap { $0.isUsable ? $0 : nil }
         self.init(
             id: container.value(.id, or: ""),
             name: RiseWatchValidation.clean(container.value(.name, or: "")),
@@ -499,14 +533,14 @@ extension RiseWatchWater {
             topPick: container.value(.topPick, or: false),
             lat: container.optionalValue(.lat),
             lon: container.optionalValue(.lon),
-            usgsSite: site.flatMap { RiseWatchValidation.isValidSiteId($0) ? $0 : nil },
+            usgsSite: usgsSite,
             score: container.optionalValue(.score),
             scoreSource: RiseWatchValidation.clean(container.value(.scoreSource, or: ""), limit: 80),
-            primeWindow: container.optionalValue(.primeWindow),
+            primeWindow: primeWindow,
             flow: container.value(.flow, or: RiseWatchReading.none),
             temp: container.value(.temp, or: RiseWatchReading.none),
-            flies: Array(container.value(.flies, or: [String]()).map { RiseWatchValidation.clean($0, limit: 60) }.filter { !$0.isEmpty }.prefix(10)),
-            hatches: Array(container.value(.hatches, or: [String]()).map { RiseWatchValidation.clean($0, limit: 40) }.prefix(6)),
+            flies: flies,
+            hatches: hatches,
             planner: container.optionalValue(.planner),
             regulation: container.optionalValue(.regulation),
             access: container.optionalValue(.access)
@@ -734,7 +768,7 @@ enum RisePrimeWindow {
     }
 
     static func status(_ window: RiseWatchWindow?, now: Date) -> RisePrimeWindowStatus {
-        guard let window = window else {
+        guard let window = window, window.isUsable else {
             return RisePrimeWindowStatus(state: .unknown, text: "Prime window: first calm hour", range: "Wind is deciding the window today")
         }
         let range = "\(formatHour(window.startHour))-\(formatHour(window.endHour)) Pacific"
@@ -802,6 +836,9 @@ struct RiseUsgsReading: Equatable {
 /// not current, and a response with nothing usable is no reading at all.
 enum RiseUsgs {
     static let maxReadingAgeHours: Double = 24
+
+    /// The one host the Watch reads. A redirect anywhere else is not followed.
+    static let allowedHosts: Set<String> = ["waterservices.usgs.gov"]
 
     static func url(site: String) -> URL? {
         guard RiseWatchValidation.isValidSiteId(site) else { return nil }
