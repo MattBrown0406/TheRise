@@ -1555,8 +1555,18 @@ try {
         snapTraits = { color: "olive", size: "s16", shape: "upright", tails: "3" };
         pendingCatchPhoto = snapBug.photo;
         logFormOpen = true;
+        // A journal, so its cards are on screen to be measured. With none the
+        // Log screen shows only example cards, which have no buttons - which
+        // is how a 49x31 Edit and a 64x31 Delete got past this sweep. One
+        // Delete is armed, so its "Tap again to delete" state is measured too.
+        setLogs(["A", "B"].map((notes) => ({
+          loggedAt: "2026-06-21T18:00:00.000Z", date: "Jun 21, 2026", time: "6:00 PM", waterName: "Crooked River", waterId: "crooked",
+          fly: "Zebra Midge #18", fish: "Redband Trout", length: "14", count: "1", notes, flow: "235 cfs", temp: "53 F", photoId: "", photo: ""
+        })));
+        logDeleteConfirm = getLogs()[0];
         renderEverything();
-        const undersized = [];
+        const journalButtons = document.querySelectorAll("#log .catch-card [data-edit-log], #log .catch-card [data-delete-log]").length;
+        const undersized = journalButtons === 4 ? [] : [`log: expected 4 journal card buttons to measure, found ${journalButtons}`];
         document.querySelectorAll(".view").forEach((view) => {
           const wasActive = view.classList.contains("active");
           view.classList.add("active");
@@ -3781,6 +3791,478 @@ try {
     assert(result.placeholder === result.undoBefore && result.disabled,
       `Undo's cell is kept by a disabled button (${result.placeholder})`);
     assert(result.tab === "trip" && result.editing === null, "and a tap where Undo was opens nothing");
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Round 3, web batch 2 (V3-V21): found by driving the app.          */
+  /* ---------------------------------------------------------------- */
+  group("Round 3 (V3): journal Delete takes two taps, and neither tap repaints the list");
+
+  {
+    // The 5-second revert, shortened so the suite does not wait for it.
+    const fastRevert = `
+      (() => {
+        const realSetTimeout = window.setTimeout;
+        window.setTimeout = (callback, delay, ...rest) => realSetTimeout(callback, delay === 5000 ? 250 : delay, ...rest);
+      })();
+    `;
+    const page = await openApp(browser, { before: fastRevert, viewport: { width: 390, height: 844 } });
+    await seedLogs(page, ["A", "B", "C"].map((notes, index) => sampleEntry({ notes, loggedAt: `2026-06-2${index + 1}T18:00:00.000Z` })));
+    const result = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const notes = () => getLogs().map((entry) => entry.notes).join("");
+      const button = (index) => document.querySelector(`#log [data-delete-log="${index}"]`);
+      activateTab("log");
+      await wait(50);
+      const listenersBefore = window.__listenerCount(document, "click");
+      const sizes = [...document.querySelectorAll("#log .catch-actions button")].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return `${element.textContent.trim()} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+      });
+      const small = [...document.querySelectorAll("#log .catch-actions button")].filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width < 44 || rect.height < 44;
+      }).length;
+      const firstCard = document.querySelector("#log .catch-card");
+      const restingBackground = getComputedStyle(button(1)).backgroundColor;
+
+      button(1).click();
+      const armed = {
+        notes: notes(),
+        text: button(1).textContent,
+        confirming: button(1).classList.contains("confirming"),
+        background: getComputedStyle(button(1)).backgroundColor,
+        others: [button(0).textContent, button(2).textContent].join("|"),
+        live: button(1).closest("[aria-live]")?.getAttribute("aria-live"),
+        cardKept: document.querySelector("#log .catch-card") === firstCard,
+        height: Math.round(button(1).getBoundingClientRect().height)
+      };
+      // Any other tap disarms it: here, the card's own text.
+      document.querySelector("#log .catch-card strong").click();
+      const afterOtherTap = { notes: notes(), text: button(1).textContent, confirming: button(1).classList.contains("confirming") };
+      // So does five seconds (250 ms here).
+      button(1).click();
+      await wait(450);
+      const afterTimeout = { notes: notes(), text: button(1).textContent };
+      // Another card's Delete moves the confirmation; it never deletes.
+      button(1).click();
+      button(2).click();
+      const moved = { notes: notes(), one: button(1).textContent, two: button(2).textContent };
+      document.body.click();
+      // Leaving the screen disarms it.
+      button(0).click();
+      activateTab("today");
+      activateTab("log");
+      const afterTab = { notes: notes(), text: button(0).textContent };
+      // A disarming tap into an open form keeps the form, its draft and the focus.
+      document.querySelector("[data-new-log]").click();
+      await wait(30);
+      const form = document.querySelector("#logForm");
+      form.elements.notes.value = "draft";
+      button(1).click();
+      const notesField = form.elements.notes;
+      notesField.focus();
+      notesField.click();
+      const afterFormTap = {
+        text: button(1).textContent,
+        formKept: document.querySelector("#logForm") === form,
+        draft: document.querySelector("#logForm").elements.notes.value,
+        focused: document.activeElement === notesField
+      };
+      document.querySelector("[data-new-log]").click();
+      // Two taps on the same card delete that catch, and only that one.
+      button(1).click();
+      const beforeSecond = notes();
+      button(1).click();
+      await wait(30);
+      return {
+        sizes, small, restingBackground, armed, afterOtherTap, afterTimeout, moved, afterTab, afterFormTap, beforeSecond,
+        afterDelete: notes(),
+        buttonsAfter: [...document.querySelectorAll("#log [data-delete-log]")].map((element) => element.textContent).join("|"),
+        listeners: window.__listenerCount(document, "click") - listenersBefore
+      };
+    });
+    assert(result.small === 0, `Edit and Delete are at least 44x44pt (${result.sizes.slice(0, 2).join(", ")})`);
+    assert(result.armed.notes === "ABC", "the first Delete tap deletes nothing");
+    assert(result.armed.text === "Tap again to delete" && result.armed.confirming && result.armed.background !== result.restingBackground,
+      `it turns that card's button into a visibly different "Tap again to delete" (${result.armed.background} vs ${result.restingBackground})`);
+    assert(result.armed.others === "Delete|Delete" && result.armed.live === "polite", "only that card's button changes, inside a live region");
+    assert(result.armed.cardKept && result.armed.height >= 44, "the list is patched, not rebuilt, and the armed button is still 44pt tall");
+    assert(result.afterOtherTap.notes === "ABC" && result.afterOtherTap.text === "Delete" && !result.afterOtherTap.confirming, "a tap anywhere else reverts it");
+    assert(result.afterTimeout.notes === "ABC" && result.afterTimeout.text === "Delete", "and so does waiting");
+    assert(result.moved.notes === "ABC" && result.moved.one === "Delete" && result.moved.two === "Tap again to delete", "tapping another card's Delete moves the confirmation and deletes nothing");
+    assert(result.afterTab.notes === "ABC" && result.afterTab.text === "Delete", "leaving the Log screen reverts it");
+    assert(result.afterFormTap.text === "Delete" && result.afterFormTap.formKept && result.afterFormTap.draft === "draft" && result.afterFormTap.focused,
+      "a disarming tap into the open form keeps the form, its draft and the keyboard focus");
+    assert(result.beforeSecond === "ABC" && result.afterDelete === "AC", `the second tap deletes exactly that catch (${result.afterDelete})`);
+    assert(result.buttonsAfter === "Delete|Delete", "and no button is left armed");
+    assert(result.listeners === 0, `none of it added a click listener (${result.listeners})`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Round 3 (V5, V12, V21): location - a refusal is shown on Waters and first run, and \"Use location\" is a real button");
+
+  {
+    const deniedGeolocation = `
+      window.__geoCalls = 0;
+      Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+        getCurrentPosition(success, failure) { window.__geoCalls += 1; setTimeout(() => failure({ code: 1, message: "User denied Geolocation" }), 0); }
+      } });
+    `;
+    const page = await openApp(browser, { before: deniedGeolocation, viewport: { width: 390, height: 844 } });
+    const result = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      activateTab("waters");
+      await wait(30);
+      document.querySelector('#waters [data-water-sort="Near"]').click();
+      await wait(60);
+      const line = document.querySelector("#waters [data-location-status]");
+      const rect = line?.getBoundingClientRect();
+      const near = {
+        sort: waterSortMode,
+        active: document.querySelector("#waters .segmented [data-water-sort].active")?.dataset.waterSort,
+        text: line?.textContent || "",
+        onScreen: Boolean(rect) && rect.top >= 0 && rect.bottom <= window.innerHeight && rect.height > 0,
+        head: document.querySelector("#waters .waters-list-head span:last-child")?.textContent
+      };
+      // The pill on every card.
+      const pill = document.querySelector("#waters .water-summary-row [data-use-location]");
+      const callsBefore = window.__geoCalls;
+      const expandedBefore = expandedWaterId;
+      const pillRect = pill.getBoundingClientRect();
+      const after = getComputedStyle(pill, "::after");
+      // Read before the tap: the request repaints the card and the style is live.
+      const hitHeight = after.position === "absolute" && after.content !== "none"
+        ? pillRect.height - parseFloat(after.top) - parseFloat(after.bottom) : pillRect.height;
+      const hit = document.elementFromPoint(pillRect.left + pillRect.width / 2, pillRect.top + pillRect.height / 2);
+      pill.click();
+      await wait(60);
+      const locate = {
+        tag: pill.tagName,
+        hitsButton: hit === pill,
+        calls: window.__geoCalls - callsBefore,
+        expandedSame: expandedWaterId === expandedBefore,
+        hitHeight,
+        hitWidth: pillRect.width,
+        spans: [...document.querySelectorAll("#waters .water-summary-row span")].filter((element) => /use location/i.test(element.textContent)).length
+      };
+      activateTab("today");
+      await wait(30);
+      const step = document.querySelector('#today .first-run-step[data-step="location"]');
+      return {
+        near, locate,
+        stepLine: step?.querySelector("[data-location-status]")?.textContent || "",
+        otherStepLines: document.querySelectorAll('#today .first-run-step:not([data-step="location"]) [data-location-status]').length
+      };
+    });
+    assert(result.near.sort === "Best" && result.near.active === "Best", `after a denied request Near Me is not left active (${result.near.active})`);
+    assert(/Location unavailable/.test(result.near.text) && result.near.onScreen, `and the Waters header says why, on screen (${result.near.text})`);
+    assert(result.near.head === "Ranked by fishability", "the list says it is ranked by fishability, which it is");
+    assert(/Location unavailable/.test(result.stepLine) && result.otherStepLines === 0, "the first-run location step says so too");
+    assert(result.locate.tag === "BUTTON" && result.locate.hitsButton && result.locate.spans === 0, "\"Use location\" on a water card is a button, not a span");
+    assert(result.locate.calls === 1 && result.locate.expandedSame, `tapping it asks for the location and does not expand the card (${result.locate.calls} request)`);
+    assert(result.locate.hitHeight >= 44 && result.locate.hitWidth >= 44, `its hit area is at least 44pt (${Math.round(result.locate.hitWidth)}x${Math.round(result.locate.hitHeight)})`);
+    await page.close();
+
+    // V21: a corrupt saved location.
+    const corrupt = await openApp(browser, {
+      before: `localStorage.setItem("riseUserLocation.v1", JSON.stringify({ lat: "north", lon: null, updatedAt: new Date().toISOString() }));`,
+      viewport: { width: 390, height: 844 }
+    });
+    const nan = await corrupt.evaluate(async () => {
+      activateTab("waters");
+      await new Promise((done) => setTimeout(done, 30));
+      return { text: /NaN/.test(document.querySelector("main").textContent), stored: localStorage.getItem("riseUserLocation.v1"), location: userLocation };
+    });
+    assert(!nan.text && nan.stored === null && nan.location === null, "a saved location with no usable coordinates is dropped, and no card reads \"NaN mi\"");
+    await corrupt.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Round 3 (V8-V11, V20): nothing overflows at 320, 390 or 430pt - fly grid, chips, unbroken text, status pills, stage labels");
+
+  {
+    /* What "fits" means here, measured rather than assumed:
+       - main does not scroll sideways;
+       - no element's right edge is past the viewport (inside a deliberate
+         horizontal scroller is fine);
+       - no text spills out of its own box, or out of its parent's. */
+    const layoutReport = `
+      window.__layoutReport = function () {
+        const view = document.querySelector(".view.active");
+        const main = document.querySelector("main");
+        const viewportWidth = window.innerWidth;
+        const inScroller = (element) => {
+          for (let node = element.parentElement; node && node !== view; node = node.parentElement) {
+            const overflow = getComputedStyle(node).overflowX;
+            if (overflow === "auto" || overflow === "scroll") return true;
+          }
+          return false;
+        };
+        const name = (element) => (element.className || element.tagName) + ' "' + element.textContent.trim().slice(0, 24) + '"';
+        const problems = [];
+        if (main.scrollWidth > main.clientWidth) problems.push("main scrolls " + (main.scrollWidth - main.clientWidth) + "px sideways");
+        view.querySelectorAll("*").forEach((element) => {
+          const rect = element.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          if (!inScroller(element) && rect.right > viewportWidth + .5) problems.push("past the viewport: " + name(element));
+          if (element.children.length || !element.textContent.trim() || ["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName)) return;
+          const style = getComputedStyle(element);
+          if (style.display !== "inline" && style.overflowX === "visible" && element.scrollWidth > element.clientWidth + 1) {
+            problems.push("text spills " + (element.scrollWidth - element.clientWidth) + "px: " + name(element));
+          }
+          const parent = element.parentElement;
+          const parentOverflow = getComputedStyle(parent).overflowX;
+          if (!["auto", "scroll", "hidden"].includes(parentOverflow) && rect.right > parent.getBoundingClientRect().right + 1) {
+            problems.push("runs out of its parent: " + name(element));
+          }
+        });
+        return problems;
+      };
+    `;
+    const longFly = "Supercalifragilisticexpialidociousparachuteadamsextendedbodycripple#18";
+    const longQuery = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+    for (const width of [320, 390, 430]) {
+      const page = await openApp(browser, { before: layoutReport, viewport: { width, height: 844 } });
+      await seedLogs(page, [
+        sampleEntry({ fly: longFly, notes: `Seambelowthebigrock${"x".repeat(60)}` }),
+        sampleEntry({ loggedAt: "2026-06-20T18:00:00.000Z" }),
+        sampleEntry({ loggedAt: "2026-06-19T18:00:00.000Z" })
+      ]);
+      const result = await page.evaluate(async (fly, query) => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const problems = {};
+        const check = (state) => {
+          const found = window.__layoutReport();
+          if (found.length) problems[state] = found.slice(0, 3);
+        };
+        // A fly the angler marked worked, with a name that has nowhere to break,
+        // and a report naming a hatch on every water so "Reported" is on screen.
+        flyFeedback[fly] = "worked";
+        const byWater = {};
+        for (const water of waters) byWater[water.id] = { hatches: [water.hatch[0]], flies: [], cues: [], sources: ["ODFW Central Zone"], scoreBoost: 0 };
+        liveReports.cache = { ...(liveReports.cache || emptyWaterCache()), localIntel: { byWater, sources: [], updatedAt: new Date().toISOString(), errors: [] } };
+        saveActiveWater("crooked");
+        renderEverything();
+
+        // V11, V20: Today's hatch pills and fly-box stage labels, in every month
+        // so every pill label and every stage name is measured.
+        const realMonth = currentMonth;
+        const pillLabels = new Set();
+        const stageLabels = new Set();
+        const pills = [];
+        activateTab("today");
+        for (let month = 1; month <= 12; month += 1) {
+          currentMonth = () => month;
+          for (const reported of [true, false]) {
+            liveReports.cache.localIntel.byWater = reported ? byWater : {};
+            renderToday();
+            document.querySelectorAll("#today .status-pill").forEach((pill) => {
+              pillLabels.add(pill.textContent.trim());
+              const row = pill.closest(".hatch-row").getBoundingClientRect();
+              const text = pill.previousElementSibling.getBoundingClientRect();
+              const rect = pill.getBoundingClientRect();
+              if (pill.scrollWidth > pill.clientWidth || rect.right > row.right + .5 || rect.left < text.right - .5) {
+                pills.push(`${pill.textContent.trim()} ${pill.scrollWidth}>${pill.clientWidth}`);
+              }
+            });
+            document.querySelectorAll("#today .bench-stage b").forEach((label) => stageLabels.add(label.textContent.trim()));
+            check(`today month ${month}${reported ? " reported" : ""}`);
+          }
+        }
+        currentMonth = realMonth;
+        liveReports.cache.localIntel.byWater = byWater;
+        renderEverything();
+
+        // V8: the expanded water card's fly grid.
+        const flyRows = {};
+        for (const id of ["crooked", "whychus", "hosmer", "lower-deschutes"]) {
+          expandedWaterId = id;
+          saveActiveWater(id);
+          renderAll();
+          activateTab("waters");
+          await wait(20);
+          const row = document.querySelector(`#waters [data-water="${id}"] .compact-fly-row`);
+          const textColumns = [...row.querySelectorAll(".fly > div:last-child")].map((element) => Math.round(element.getBoundingClientRect().width));
+          flyRows[id] = {
+            columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
+            narrowest: Math.min(...textColumns),
+            cueHidden: [...row.querySelectorAll(".fly-cue")].every((element) => getComputedStyle(element).display === "none"),
+            cues: row.querySelectorAll(".fly-cue").length,
+            tallest: Math.max(...[...row.querySelectorAll(".fly")].map((element) => Math.round(element.getBoundingClientRect().height)))
+          };
+          check(`waters ${id} expanded`);
+        }
+        activateTab("trip");
+        const tripCue = [...document.querySelectorAll("#trip .fly .fly-cue")].some((element) => getComputedStyle(element).display !== "none");
+        check("trip");
+
+        // V10: unbroken text the angler typed.
+        expandedWaterId = null;
+        waterQuery = query;
+        renderWaters();
+        activateTab("waters");
+        await wait(20);
+        const header = document.querySelector("#waters .waters-header").getBoundingClientRect();
+        const noMatch = document.querySelector("#watersResults .subtle");
+        const queryState = { headerRight: Math.round(header.right), shown: noMatch.textContent.includes(query), right: Math.round(noMatch.getBoundingClientRect().right) };
+        check("waters long query");
+        waterQuery = "";
+        // The "Prioritize <fly>" line: Trip, for the water the fly was logged on.
+        saveActiveWater("crooked");
+        renderAll();
+        activateTab("trip");
+        const prioritize = [...document.querySelectorAll("#trip .reason-stack p")].some((element) => element.textContent.includes(`Prioritize ${fly}`));
+        check("trip long fly");
+        activateTab("today");
+        check("today long fly");
+        activateTab("log");
+        check("log");
+
+        // V9, V20: every bug's card on the Bugs screen.
+        const chip = {};
+        for (const bug of bugs) {
+          activeBug = bug.id;
+          activeBugStage = null;
+          renderBugs();
+          activateTab("bugs");
+          await wait(10);
+          if (bug.id === "terrestrial") {
+            const element = [...document.querySelectorAll("#bugs .bug-card.active .chips .chip.copper")][0];
+            const rect = element.getBoundingClientRect();
+            chip.text = element.textContent;
+            chip.right = Math.round(rect.right);
+            chip.cardRight = Math.round(document.querySelector("#bugs .bug-card.active").getBoundingClientRect().right);
+            chip.lines = Math.round(rect.height / parseFloat(getComputedStyle(element).lineHeight || 16));
+          }
+          check(`bugs ${bug.id}`);
+        }
+        const shortChip = getComputedStyle(document.querySelector("#bugs .bug-accordion-head .chip")).whiteSpace;
+        return { problems, pillLabels: [...pillLabels].sort(), stageLabels: [...stageLabels], pills, flyRows, tripCue, queryState, prioritize, chip, shortChip, viewport: window.innerWidth };
+      }, longFly, longQuery);
+      const problemList = Object.entries(result.problems).map(([state, found]) => `${state}: ${found.join("; ")}`);
+      assert(problemList.length === 0, `${width}pt: nothing overflows on any screen or state driven (${problemList.slice(0, 2).join(" | ") || "none"}${problemList.length > 2 ? ` +${problemList.length - 2}` : ""})`);
+      assert(["Early", "In season", "Late", "Reported"].every((label) => result.pillLabels.includes(label)) && result.pills.length === 0,
+        `${width}pt: every hatch pill - ${result.pillLabels.join(", ")} - holds its text and sits beside the name, not over it (${result.pills.slice(0, 3).join(", ") || "none"})`);
+      assert(result.stageLabels.includes("Larva/Pupa") && result.stageLabels.includes("Searching Dry"),
+        `${width}pt: the fly-box stage labels measured include Larva/Pupa and Searching Dry (${result.stageLabels.length} labels)`);
+      const rows = Object.entries(result.flyRows);
+      assert(rows.every(([, row]) => row.columns === 1), `${width}pt: the expanded card's fly grid is one column (${rows.map(([id, row]) => `${id} ${row.columns}`).join(", ")})`);
+      assert(rows.every(([, row]) => row.narrowest >= 150), `${width}pt: so each fly's text has room (${Math.min(...rows.map(([, row]) => row.narrowest))}px at the narrowest; it was 46-81px)`);
+      assert(rows.every(([, row]) => row.cues > 0 && row.cueHidden) && result.tripCue, `${width}pt: the cue line is hidden in the compact grid and still shown on Trip`);
+      assert(rows.every(([, row]) => row.tallest <= 220), `${width}pt: and no fly card is a 500px column of single words (${Math.max(...rows.map(([, row]) => row.tallest))}px tallest)`);
+      assert(result.queryState.shown && result.queryState.headerRight <= result.viewport && result.queryState.right <= result.viewport,
+        `${width}pt: a 45-character search with no spaces is shown in full and widens nothing (header ends at ${result.queryState.headerRight}px)`);
+      assert(result.prioritize, `${width}pt: the "Prioritize <fly>" line with a 70-character fly name is on screen and was measured`);
+      assert(/meadow creeks/.test(result.chip.text) && result.chip.right <= result.chip.cardRight && result.chip.cardRight <= result.viewport,
+        `${width}pt: the longest bug chip stays inside its card (${result.chip.right}px of ${result.viewport}px)`);
+      assert(result.shortChip === "nowrap", `${width}pt: a short chip outside a wrapping row still never wraps`);
+      await page.close();
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Round 3 (V13, V16, V17, V18): the catch form - Return does not save, numbers are bounded, a blank time stays blank, Update lands on the catch");
+
+  {
+    const page = await openApp(browser, { viewport: { width: 390, height: 844 } });
+    await page.evaluate(() => {
+      activateTab("log");
+      document.querySelector("[data-new-log]").click();
+    });
+    await page.focus("#logForm [name=fly]");
+    await page.keyboard.type(" test");
+    await page.keyboard.press("Enter");
+    await new Promise((done) => setTimeout(done, 80));
+    const afterFly = await page.evaluate(() => ({ saved: getLogs().length, open: Boolean(document.querySelector("#logForm")), focus: document.activeElement?.name || "" }));
+    assert(afterFly.saved === 0 && afterFly.open, "Return in the Fly field does not save the catch");
+    assert(afterFly.focus === "time", `it moves to the next field (${afterFly.focus})`);
+    await page.keyboard.press("Enter");
+    await new Promise((done) => setTimeout(done, 80));
+    const afterTime = await page.evaluate(() => ({ saved: getLogs().length, open: Boolean(document.querySelector("#logForm")), focus: document.activeElement?.name || "" }));
+    assert(afterTime.saved === 0 && afterTime.open && afterTime.focus !== "time", "Return in the Time field puts the keyboard away and does not save either");
+    await page.focus("#logForm [name=count]");
+    await page.keyboard.press("Enter");
+    await page.focus("#logForm [name=length]");
+    await page.keyboard.press("Enter");
+    await page.focus("#logForm [name=notes]");
+    await page.keyboard.type("line one");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("line two");
+    await new Promise((done) => setTimeout(done, 80));
+    const afterNotes = await page.evaluate(() => ({ saved: getLogs().length, notes: document.querySelector("#logForm [name=notes]").value }));
+    assert(afterNotes.saved === 0 && afterNotes.notes === "line one\nline two", "Return in Notes is still a new line, and nothing has been saved yet");
+
+    // V16: out-of-range numbers, saved with the button.
+    const saved = await page.evaluate(async () => {
+      const form = document.querySelector("#logForm");
+      form.elements.count.value = "100000000000";
+      // Not form.elements.length: that is the number of controls.
+      form.querySelector("[name=length]").value = "500";
+      form.querySelector('button[type="submit"]').click();
+      for (let tries = 0; tries < 40 && !getLogs().length; tries += 1) await new Promise((done) => setTimeout(done, 25));
+      return {
+        count: getLogs().length,
+        entry: getLogs()[0] ? { count: getLogs()[0].count, length: getLogs()[0].length, fly: getLogs()[0].fly } : null,
+        fish: document.querySelector("#log .log-stat strong").textContent,
+        attributes: null
+      };
+    });
+    assert(saved.count === 1 && /test/.test(saved.entry?.fly || ""), "the Save button still saves, once");
+    assert(saved.entry?.count === "99" && saved.entry?.length === "60", `a count of 100000000000 and a length of 500 are saved as 99 and 60 (${saved.entry?.count}, ${saved.entry?.length})`);
+    assert(saved.fish === "99", `and the journal reads ${saved.fish} fish`);
+    await page.close();
+  }
+
+  {
+    const page = await openApp(browser, { viewport: { width: 390, height: 844 } });
+    const seed = [];
+    for (let index = 0; index < 205; index += 1) seed.push(sampleEntryFor(index));
+    seed[100] = { ...seed[100], time: "", notes: "the hundredth" };
+    seed[3] = { ...seed[3], count: "100000000000" };
+    await page.evaluate(() => localStorage.setItem("riseOnboarding.v1", "true"));
+    await seedLogs(page, seed);
+    const result = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      activateTab("log");
+      const legacyFish = document.querySelector("#log .log-stat strong").textContent;
+      document.querySelector("[data-show-more-log]").click();
+      document.querySelector("[data-show-more-log]").click();
+      const card = document.querySelector('#log [data-log-card="100"]');
+      const cardText = card.textContent.replace(/\s+/g, " ");
+      card.querySelector("[data-edit-log]").click();
+      await wait(30);
+      const form = document.querySelector("#logForm");
+      const timePrefill = form.elements.time.value;
+      form.elements.notes.value = "edited deep in the journal";
+      // The pages collapse while the form is open (a relaunch, a restore):
+      // the Update must bring the edited catch's page back.
+      logVisibleCount = LOG_PAGE_SIZE;
+      await saveLogEntry(form);
+      await wait(50);
+      const edited = document.querySelector('#log [data-log-card="100"]');
+      const rect = edited?.getBoundingClientRect();
+      return {
+        legacyFish, cardText, timePrefill,
+        time: getLogs()[100].time,
+        notes: getLogs()[100].notes,
+        cards: document.querySelectorAll("#log .catch-card").length,
+        top: rect ? Math.round(rect.top) : null,
+        bottom: rect ? Math.round(rect.bottom) : null,
+        viewport: window.innerHeight,
+        showsEdit: Boolean(edited) && /edited deep in the journal/.test(edited.textContent),
+        formOpen: Boolean(document.querySelector("#logForm"))
+      };
+    });
+    assert(result.legacyFish === "205", `a legacy count of 100000000000 counts as one catch in the total (${result.legacyFish} fish)`);
+    assert(/Jun 1, 2026 /.test(result.cardText) && !/ - AM/.test(result.cardText) && !/2026 - /.test(result.cardText), `a catch with no time prints its date alone (${result.cardText.slice(0, 70)})`);
+    assert(result.timePrefill === "" && result.time === "", `editing it leaves the time blank instead of saving the current time ("${result.timePrefill}" -> "${result.time}")`);
+    assert(result.notes === "edited deep in the journal" && !result.formOpen, "the Update is written");
+    assert(result.cards >= 101 && result.showsEdit, `after Update the edited catch's page is still rendered (${result.cards} cards)`);
+    assert(result.top !== null && result.top >= 0 && result.top < result.viewport - 100,
+      `and the list lands on that catch rather than near the top of the journal (${result.top}px of ${result.viewport}px)`);
     await page.close();
   }
 
