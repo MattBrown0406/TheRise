@@ -151,9 +151,36 @@ A slow, snap-confined Chromium cold-starts on every capture because each one use
 its own user data directory. Override the per-launch budget with
 `RISE_CHROME_TIMEOUT_MS` if a run times out.
 
-Captures are deterministic: the harness pins the clock to a fixed June evening,
-freezes animation, and stages the artwork beside the harness. Two runs produce
-byte-identical PNGs, so a changed screenshot always means a changed app.
+The generator writes 24 PNGs and nothing else: ten iPhone and ten iPad
+screenshots, and the Pro screen at each price on each device for the
+subscriptions' App Review screenshots (`metadata/`; App Review uses an iPad, so
+`docs/app-store-review.md` recommends the `ipad-*` pair). It removes only the
+files it is about to write. `subscription-review-manifest.json` holds the hash
+of all 24 with the hashes of the app and the generator, and the release check
+verifies every one, fails on two shots that are the same image, and fails on a
+PNG in those directories the generator did not produce.
+
+Captures are deterministic: the harness pins the clock to 9:15 AM Pacific on
+June 15, 2026 (the Lower Deschutes' 8-11 AM window is open), freezes animation,
+and stages the artwork beside the harness. Two runs on one machine produce
+byte-identical PNGs - checked on Linux, twice, and again with `TZ=Asia/Tokyo` -
+so there a changed screenshot means a changed app. Across machines they are not
+identical: text is drawn with whatever fonts the machine has, so the set that
+goes to Apple is generated on the Mac that builds the release, and its manifest
+is committed with it.
+
+The captures are of a device in use, not a fresh install. The harness seeds
+state through the app's own functions - `cacheReport()` for the readings a
+daily sync would hold (the six gauged rivers, the forecast for three saved
+lakes), `recordFlowSample()` for the week before, `setLogs()` for a six-catch
+journal dated on Oregon's clock before the pinned date - and a completed March 1
+regulations check under `riseRegsCheck.v1`. The readings are fixtures near each
+water's reference; the provenance tags, the scores and the "Your water" card
+are whatever the app makes of them. The launch sync, the regulations check and
+the sync watcher are removed from the harness's launch sequence as one block,
+and the generator stops if that block is not found: a capture must never race a
+request that cannot succeed. Each shot lands on what it is named for with the
+app's own `scrollAppTo()`.
 
 **The harness must never inject layout.** It used to paint an entire iPad layout
 on at capture time that existed nowhere in the app, so the iPad screenshots
@@ -163,8 +190,12 @@ harness may pin the clock, freeze animation, set app state and seed storage. If 
 capture looks wrong, fix the app. A release check fails on any
 `html.screenshot-ipad` layout rule.
 
+The harness stylesheet is checked rule by rule against an allow-list of
+selectors and properties in the release check: it may stop motion and size the
+scroller, and nothing else.
+
 If you cannot run the generator, the freshness check can be skipped — but the
-screenshots are then stale and must not be submitted:
+screenshots are then unverified against this build and must not be submitted:
 
 ```bash
 python3 scripts/verify-release-readiness.py --skip-screenshots

@@ -144,7 +144,8 @@ def main() -> int:
     parser.add_argument(
         "--skip-screenshots",
         action="store_true",
-        help="skip App Store screenshot freshness checks (the generator only runs on macOS)",
+        help="skip the App Store screenshot freshness checks: the screenshots are then unverified against this build "
+        "and must be regenerated (scripts/create-app-store-screenshots.mjs, macOS or Linux) before they are submitted",
     )
     parser.add_argument(
         "--allow-stale-regulations",
@@ -290,25 +291,71 @@ def main() -> int:
         "data-screenshot-overflow",
     ):
         require(token in screenshot_script, f"subscription screenshot generator is missing: {token}")
+    # The harness has no network: the launch sync, the regulations check and
+    # the sync watcher come out together, and the check's record is seeded, or
+    # a capture races a failed fetch ("Couldn't check for new ODFW regulations
+    # yet - will retry" was in the iPad Trip screenshot).
+    require(
+        '"    runInitialDataSync();\\n    checkRegulationsAnnual();\\n    startDailyOpenSyncWatcher();\\n"' in screenshot_script
+        and 'localStorage.setItem("riseRegsCheck.v1"' in screenshot_script,
+        "the screenshot harness no longer disables the March 1 regulations check and seeds a completed one",
+    )
+    # Every screenshot the generator writes: ten per device and the Pro screen
+    # at each price on each device. All of them are sized here and hashed in
+    # the manifest; it used to cover four of them.
+    shot_names = sorted(set(re.findall(r'\["(\d\d-[a-z-]+)", "[a-z-]+"\]', screenshot_script)))
+    require(len(shot_names) == 10, f"expected ten App Store shots in the generator, found {len(shot_names)}")
+    device_sizes = {"iphone": (1242, 2688), "ipad": (2064, 2752)}
     expected_screenshots = {
-        ROOT / "app-store-screenshots/iphone/10-pro-upgrade.png": (1242, 2688),
-        ROOT / "app-store-screenshots/ipad/10-pro-upgrade.png": (2064, 2752),
-        ROOT / "app-store-screenshots/metadata/iphone-monthly-subscription-6.99.png": (1242, 2688),
-        ROOT / "app-store-screenshots/metadata/iphone-annual-subscription-49.99.png": (1242, 2688),
+        ROOT / f"app-store-screenshots/{device}/{name}.png": size
+        for device, size in device_sizes.items()
+        for name in shot_names
     }
+    for device, size in device_sizes.items():
+        for plan, price in (("monthly", "6.99"), ("annual", "49.99")):
+            expected_screenshots[ROOT / f"app-store-screenshots/metadata/{device}-{plan}-subscription-{price}.png"] = size
     for path, expected in expected_screenshots.items():
-        require(png_dimensions(path) == expected, f"unexpected screenshot dimensions: {path}")
-    require(SCREENSHOT_MANIFEST.is_file(), "subscription screenshot freshness manifest is missing")
+        require(path.is_file(), f"missing screenshot: {path.relative_to(ROOT).as_posix()}")
+        require(png_dimensions(path) == expected, f"unexpected screenshot dimensions: {path.relative_to(ROOT).as_posix()}")
+    for product in products:
+        require(
+            ROOT / product["reviewScreenshot"] in expected_screenshots,
+            f"the review screenshot for {product.get('productId')} is not one the generator produces",
+        )
+    require(SCREENSHOT_MANIFEST.is_file(), "screenshot freshness manifest is missing")
     manifest = json.loads(SCREENSHOT_MANIFEST.read_text(encoding="utf-8"))
+    output_hashes = manifest.get("outputs", {})
+    expected_names = {path.relative_to(ROOT).as_posix() for path in expected_screenshots}
+    require(
+        set(output_hashes) == expected_names,
+        "the screenshot manifest does not list exactly the screenshots the generator produces: "
+        f"missing {sorted(expected_names - set(output_hashes))[:4]}, unexpected {sorted(set(output_hashes) - expected_names)[:4]}",
+    )
     if args.skip_screenshots:
-        print("SKIP: screenshot freshness (rerun scripts/create-app-store-screenshots.mjs on macOS)")
+        print("SKIP: screenshot freshness - the screenshots are NOT verified against this build; regenerate them with "
+              "scripts/create-app-store-screenshots.mjs (macOS or Linux) before submitting")
     else:
-        require(manifest.get("sourceSha256") == sha256(WEB), "subscription screenshots are stale relative to the app HTML")
-        require(manifest.get("generatorSha256") == sha256(SCREENSHOT_SCRIPT), "subscription screenshots are stale relative to the generator")
-        output_hashes = manifest.get("outputs", {})
+        require(manifest.get("sourceSha256") == sha256(WEB), "the screenshots are stale relative to the app HTML")
+        require(manifest.get("generatorSha256") == sha256(SCREENSHOT_SCRIPT), "the screenshots are stale relative to the generator")
         for path in expected_screenshots:
             relative = path.relative_to(ROOT).as_posix()
-            require(output_hashes.get(relative) == sha256(path), f"stale or modified subscription screenshot: {relative}")
+            require(output_hashes.get(relative) == sha256(path), f"stale or modified screenshot: {relative}")
+        # Two shots that are the same image are one screenshot submitted twice
+        # (07 and 08 were, byte for byte). The Pro shot is the annual review
+        # screenshot by design.
+        by_hash: dict[str, list[str]] = {}
+        for relative, digest in output_hashes.items():
+            if "/metadata/" not in relative:
+                by_hash.setdefault(digest, []).append(relative)
+        duplicates = [sorted(names) for names in by_hash.values() if len(names) > 1]
+        require(not duplicates, f"App Store screenshots are identical images: {duplicates}")
+        strays = sorted(
+            path.relative_to(ROOT).as_posix()
+            for directory in ("iphone", "ipad", "metadata")
+            for path in (ROOT / "app-store-screenshots" / directory).glob("*.png")
+            if path not in expected_screenshots
+        )
+        require(not strays, f"screenshots the generator does not produce would be uploaded with the rest: {', '.join(strays)}")
 
     # --- Catch-log durability -------------------------------------------------
     # The journal is the only irreplaceable data in the app. It must not be
@@ -1429,7 +1476,7 @@ def main() -> int:
     print("PASS: bounded catch-photo compression and storage failure handling")
     print("PASS: subscription disclosure, legal links, and localized-price bridge")
     if not args.skip_screenshots:
-        print("PASS: regenerated Pro and IAP review screenshots")
+        print(f"PASS: all {len(expected_screenshots)} App Store and subscription review screenshots match this build and the generator")
     print("PASS: version 1.0 build 17 and RevenueCat product identifiers")
     print("PASS: App Store metadata/IAP submission checklist")
     print("PASS: catch-log durability, export, and native container storage")

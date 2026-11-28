@@ -1,11 +1,31 @@
 {
-  "version": 1,
+  "version": 2,
   "sourceSha256": "a9cbeb93a50b075d865f42980d858a9acc2a490ab732b6d0d0266f423d5ffa67",
   "generatorSha256": "5a33b2d5474207e6339553730a684cbc7c2f1da12cc8719fed21a2bfe2d503ea",
   "outputs": {
+    "app-store-screenshots/iphone/01-today-command-center.png": "65040feaceb7453a125a3fc3ca6d6bec846e5729bdd07cac145b4312a0b1ef54",
+    "app-store-screenshots/iphone/02-rating-breakdown.png": "8ead6f8d14d25bd2f37eae2c0cfae0ce2f7c0c1cdb6acec5b7ab8af31d1f19bb",
+    "app-store-screenshots/iphone/03-ranked-waters.png": "8b0d1dc96c521acdfd4bdd7ed038a7da8daab3afffd8827ebeffc2084244a2f8",
+    "app-store-screenshots/iphone/04-water-detail-fly-picks.png": "358cb5edefe3e49f6d169586f46de72224d51439729376d0599bf5bb19c1bb87",
+    "app-store-screenshots/iphone/05-trip-mode.png": "59f3c1c3199495af2875f07921e2ef83757e7e143abc31d1275654db76c66543",
+    "app-store-screenshots/iphone/06-pack-my-fly-box.png": "bf0741d999b917662c6647666ff4cfcdf479cbe3ecd23f9d3eccd09f89b94655",
+    "app-store-screenshots/iphone/07-bug-life-stages.png": "7ede9472f8784330a59e0669fe7d15b161ab94badf236b5dc50da8a50eee06f3",
+    "app-store-screenshots/iphone/08-fly-imitation-library.png": "a09f093d4c444d637c51f2a9e7d5cc742e21c0dc516c53a7310c4f6fb5c4e8a6",
+    "app-store-screenshots/iphone/09-catch-log.png": "d116d157de5a4ad5ecfdf213ecaf6992d805779f99fe4f2d6080199bfbada38d",
     "app-store-screenshots/iphone/10-pro-upgrade.png": "c8618144669f29221024bf796d558b87591855a59246628cf0b0d14696b54574",
+    "app-store-screenshots/ipad/01-today-command-center.png": "d856c8a3ab57e799d2aa69e326429b30940917d5d0f62465d8f1c910fbb41bfc",
+    "app-store-screenshots/ipad/02-rating-breakdown.png": "88ad35632b29fe659b6d5eb6626b5c0285b1ca8bbe751f6290b23c373538e8d9",
+    "app-store-screenshots/ipad/03-ranked-waters.png": "6d781f68ae5161b69826f7eae8fbd2e41387ab438d76af011f3b8bcaf874a2db",
+    "app-store-screenshots/ipad/04-water-detail-fly-picks.png": "0840ee7317527168b75c9d91a6dc082864febd58acc8320138933be616b9a002",
+    "app-store-screenshots/ipad/05-trip-mode.png": "7c7898997cf8a3206e3d5cf9361f0c2e6719bc43b50747bbecc8711bab0aa0c7",
+    "app-store-screenshots/ipad/06-pack-my-fly-box.png": "e4fac44289b4d84041e0282dcc33dde77fdd6615456a619bea75be7fae8bef89",
+    "app-store-screenshots/ipad/07-bug-life-stages.png": "98fb72d955370adc7f5c2e361880d2eeb87eed678d2207c2ae54f022216ff9e9",
+    "app-store-screenshots/ipad/08-fly-imitation-library.png": "122e7bcc1951faf636c724ea43d0e803cb634999704f4dc46d6d622d99465bb7",
+    "app-store-screenshots/ipad/09-catch-log.png": "ddc4eb8828b14a3215e68a8b89d5d281f4f3232737f9eab90f3916293259bf58",
     "app-store-screenshots/ipad/10-pro-upgrade.png": "64c48d6e3b49a06d12265eb120204f4a5d949843124bd6f9da204136fe2efeab",
     "app-store-screenshots/metadata/iphone-monthly-subscription-6.99.png": "84421524cd5525e2a67c4e3c72600c403bb06aafc1e9f7205d64d61c9cf359f6",
-    "app-store-screenshots/metadata/iphone-annual-subscription-49.99.png": "c8618144669f29221024bf796d558b87591855a59246628cf0b0d14696b54574"
+    "app-store-screenshots/metadata/iphone-annual-subscription-49.99.png": "c8618144669f29221024bf796d558b87591855a59246628cf0b0d14696b54574",
+    "app-store-screenshots/metadata/ipad-monthly-subscription-6.99.png": "69892df6b3db249cea4df7a3b2eedc29892aba68fdff65f189f3654fecab80ac",
+    "app-store-screenshots/metadata/ipad-annual-subscription-49.99.png": "64c48d6e3b49a06d12265eb120204f4a5d949843124bd6f9da204136fe2efeab"
   }
 }

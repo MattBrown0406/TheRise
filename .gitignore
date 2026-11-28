@@ -27,3 +27,10 @@ the-rise-*.png
 
 # Test harness only. The app ships as one HTML file with no build step.
 node_modules/
+
+# Raw, unscaled frames from scripts/create-app-store-screenshots.mjs. Its
+# harness lives in app-store-screenshots/tmp/, covered by tmp/ above.
+app-store-screenshots/raw/
+
+# Local agent settings and worktrees.
+.claude/

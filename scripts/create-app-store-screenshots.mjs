@@ -1,6 +1,18 @@
+/**
+ * Generates the App Store screenshots and the subscription review screenshots
+ * from the real app, in headless Chrome or Chromium, on macOS or Linux.
+ *
+ *   node scripts/create-app-store-screenshots.mjs
+ *
+ * Writes 10 iPhone and 10 iPad screenshots, four subscription review
+ * screenshots (iPhone and iPad, monthly and annual), and a manifest with the
+ * hash of every one. Nothing else under app-store-screenshots/ is touched.
+ * See README, "App Store screenshots". Fonts differ between machines, so the
+ * set submitted to Apple is generated on the owner's Mac.
+ */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -172,6 +184,18 @@ const screenshotClock = `
     PinnedDate.UTC = RealDate.UTC;
     window.Date = PinnedDate;
   })();
+  /* The March 1 regulations check, as a device that ran it. With the clock on
+     June 15 the check is due; the harness has no network, so it failed, and
+     the Trip capture raced it: the iPad Trip screenshot sent to Apple read
+     "Couldn't check for new ODFW regulations yet - will retry". The launch
+     call is removed in prepareHarness() and the record a successful check
+     writes is stored here, through the app's own key, before the app starts.
+     The block then reads "Checked for new ODFW regulations Mar 1, 2026". */
+  try {
+    localStorage.setItem("riseRegsCheck.v1", JSON.stringify({
+      year: 2026, ok: true, checkedAt: "2026-03-01T09:00:00-08:00", attemptedOn: "2026-03-01", publishedYear: 2026
+    }));
+  } catch (error) { /* storage unavailable: the capture shows it */ }
 </script>`;
 
 const screenshotJs = `
@@ -209,6 +233,102 @@ const screenshotJs = `
       localStorage.setItem("riseOnboarding.v1", "true");
       onboardingDismissed = true;
     } catch (error) { /* older builds */ }
+    /* A device in use. Without this every capture was of an app that had never
+       synced and never logged a fish - "Not cached yet 0/62", every number
+       tagged REFERENCE, "Need 3+ catches ... you have 0" - which is the truth
+       about a fresh install and not what the listing is for.
+
+       Everything goes in through the app's own functions, so the cache, the
+       flow history and the journal are in exactly the format the app writes:
+       cacheReport() for the readings a daily sync would hold (the six gauged
+       rivers, and the forecast for three saved lakes), recordFlowSample() for
+       the days before, setLogs() for the journal. The readings are fixtures -
+       plausible mid-June numbers near each water's reference - dated relative
+       to the pinned clock. This is state, not styling: nothing here adds or
+       hides an element, and the provenance tags are whatever the app decides
+       those readings deserve. */
+    const seedSyncedDevice = () => {
+      const now = Date.now();
+      const iso = (msAgo) => new Date(now - msAgo).toISOString();
+      const HOUR = 3600000;
+      const DAY = 24 * HOUR;
+      // [water, flow today, water temp, air, wind, forecast, flow on the six days before]
+      const rivers = [
+        ["lower-deschutes", 4210, 55, 64, "6 mph W", "Mostly Cloudy", [4320, 4290, 4260, 4250, 4230, 4220]],
+        ["middle-deschutes", 1050, 56, 62, "5 mph NW", "Partly Sunny", [1090, 1080, 1070, 1060, 1060, 1050]],
+        ["upper-deschutes", 695, 56, 58, "4 mph SW", "Sunny", [700, 700, 698, 697, 696, 695]],
+        ["metolius", 1480, 47, 57, "3 mph W", "Mostly Sunny", [1490, 1488, 1486, 1484, 1482, 1481]],
+        ["crooked", 238, 54, 63, "5 mph N", "Mostly Cloudy", [251, 247, 244, 242, 240, 239]],
+        ["fall-river", 118, 49, 58, "4 mph SW", "Sunny", [120, 120, 119, 119, 118, 118]]
+      ];
+      const lakes = [
+        ["hosmer", 56, "6 mph W", "Partly Sunny"],
+        ["east-lake", 52, "8 mph W", "Sunny"],
+        ["crane-prairie", 57, "7 mph SW", "Partly Sunny"]
+      ];
+      const need = (id) => {
+        const water = waterById(id);
+        if (!water) throw new Error("screenshot seed: no water " + id);
+        return water;
+      };
+      const forecastAt = iso(15 * 60000); // the NWS period that began 9:00 AM
+      rivers.forEach(([id, flow, waterTemp, air, wind, forecast, earlier]) => {
+        const water = need(id);
+        earlier.forEach((value, index) => {
+          recordFlowSample(id, { usgs: { flow: value.toLocaleString("en-US") + " cfs", observedAt: iso((earlier.length - index) * DAY) } });
+        });
+        cacheReport(id, {
+          status: "ready",
+          meta: liveMetaFor(water),
+          updatedAt: zonedTimeLabel(new Date(now - 20 * 60000)),
+          usgs: { site: liveMetaFor(water).usgs, flow: flow.toLocaleString("en-US") + " cfs", waterTemp: waterTemp + " F", observedAt: iso(30 * 60000), url: "" },
+          nws: { air: air + " F", wind, forecast, observedAt: forecastAt, url: "" },
+          errors: []
+        }, "daily-open", { cachedAt: iso(20 * 60000) });
+      });
+      lakes.forEach(([id, air, wind, forecast]) => {
+        const water = need(id);
+        cacheReport(id, {
+          status: "ready",
+          meta: liveMetaFor(water),
+          updatedAt: zonedTimeLabel(new Date(now - 20 * 60000)),
+          usgs: null,
+          nws: { air: air + " F", wind, forecast, observedAt: forecastAt, url: "" },
+          errors: []
+        }, "daily-open", { cachedAt: iso(20 * 60000), recordFlow: false });
+      });
+      ["crooked", "metolius", "hosmer"].forEach((id) => {
+        need(id);
+        if (!savedWaterIds.includes(id)) toggleSavedWater(id);
+      });
+      /* The journal. Offsets are explicit: a bare "2026-06-14T07:30:00" is the
+         local time of whichever machine ran the generator, and on a machine in
+         Tokyo these were catches from the day before. The date and time shown
+         are formatted from loggedAt by the app's own Oregon-clock formatters,
+         exactly as writeLogEntry stamps them. All are before the pinned clock:
+         the old seed dated two catches after it. */
+      const catchAt = (loggedAt, waterId, fly, fish, length, notes, flow, temp) => {
+        const water = need(waterId);
+        const at = new Date(loggedAt);
+        const measured = hasGauge(water);
+        return {
+          loggedAt: at.toISOString(), date: zonedDateLabel(at), time: zonedTimeLabel(at),
+          waterName: water.name, waterId, fly, fish, length, count: "1", notes,
+          flow, flowSource: measured ? "measured" : "reference", temp, tempSource: measured ? "measured" : "reference",
+          photoId: "", photo: ""
+        };
+      };
+      const journal = [
+        catchAt("2026-06-13T09:40:00-07:00", "lower-deschutes", "Elk Hair Caddis #14", "Redband Trout", "17", "Soft inside seam below the riffle.", "4,230 cfs", "55 F"),
+        catchAt("2026-06-11T18:50:00-07:00", "hosmer", "Callibaetis #14", "Brook Trout", "15", "Cruising the channel edge.", "Stillwater", "62 F"),
+        catchAt("2026-06-09T08:55:00-07:00", "lower-deschutes", "PMD Sparkle Dun #16", "Redband Trout", "15", "Rose twice before it ate.", "4,260 cfs", "54 F"),
+        catchAt("2026-06-06T07:30:00-07:00", "crooked", "Zebra Midge #18", "Redband Trout", "14", "Ate on the first overcast push.", "244 cfs", "53 F"),
+        catchAt("2026-06-02T10:10:00-07:00", "lower-deschutes", "Elk Hair Caddis #14", "Redband Trout", "16", "Tight to the grass in the shade.", "4,320 cfs", "54 F"),
+        catchAt("2026-05-30T09:05:00-07:00", "lower-deschutes", "Yellow Sally Nymph #14", "Mountain Whitefish", "13", "Deep in the riffle before the hatch.", "4,180 cfs", "53 F")
+      ];
+      if (!setLogs(journal)) throw new Error("screenshot seed: the journal could not be written");
+    };
+    seedSyncedDevice();
     const setTab = (tab) => {
       if (typeof activateTab === "function") activateTab(tab);
     };
@@ -218,7 +338,7 @@ const screenshotJs = `
     try {
       if (shot === "today-score") {
         scoreBreakdownOpen = true;
-        if (typeof renderToday === "function") renderToday();
+        rerender();
         setTab("today");
       } else if (shot === "waters") {
         expandedWaterId = null;
@@ -236,38 +356,29 @@ const screenshotJs = `
         setTab("trip");
       } else if (shot === "pack") {
         scoreBreakdownOpen = false;
-        if (typeof renderToday === "function") renderToday();
+        rerender();
         setTab("today");
         // Scrolled in the ready handler below, after activateTab's own scroll.
       } else if (shot === "bugs") {
         activeBug = "pmd";
         activeBugStage = null;
         activeFlyName = null;
-        if (typeof renderBugs === "function") renderBugs();
+        rerender();
         setTab("bugs");
       } else if (shot === "bugs-barr") {
         activeBug = "pmd";
         activeBugStage = "Emerger";
         activeFlyName = "Barr PMD Emerger #16";
-        if (typeof renderBugs === "function") renderBugs();
+        rerender();
         setTab("bugs");
       } else if (shot === "log") {
-        /* The app no longer ships demo catches - a fresh install has an empty
-           journal, which is the truth but a poor store listing. The Catch
-           Journal shot is therefore captured over a seeded journal written to
-           real storage and rendered by the real code path, provenance labels
-           and all. Nothing here is styling: remove the seed and this is
-           exactly what the screen looks like with three catches in it. */
-        localStorage.setItem("riseLogs", JSON.stringify([
-          { loggedAt: "2026-06-21T09:40:00", date: "Jun 21, 2026", time: "9:40 AM", waterName: "Lower Deschutes", waterId: "lower-deschutes", fly: "Elk Hair Caddis #14", fish: "Redband Trout", length: "17", count: "1", notes: "Soft inside seam below the riffle.", flow: "4,090 cfs", flowSource: "measured", temp: "54 F", tempSource: "measured", photo: "" },
-          { loggedAt: "2026-06-18T18:50:00", date: "Jun 18, 2026", time: "6:50 PM", waterName: "Hosmer Lake", waterId: "hosmer", fly: "Callibaetis #14", fish: "Redband Trout", length: "19", count: "1", notes: "Cruising the channel edge.", flow: "Stillwater", flowSource: "reference", temp: "62 F", tempSource: "reference", photo: "" },
-          { loggedAt: "2026-06-14T07:30:00", date: "Jun 14, 2026", time: "7:30 AM", waterName: "Crooked River", waterId: "crooked", fly: "Zebra Midge #18", fish: "Redband Trout", length: "14", count: "1", notes: "Ate on the first overcast push.", flow: "235 cfs", flowSource: "measured", temp: "51 F", tempSource: "measured", photo: "" }
-        ]));
-        localStorage.setItem("riseLogsSavedAt", "2026-06-21T09:40:00.000Z");
-        logCache = null;
+        /* The app ships no demo catches - a fresh install has an empty
+           journal, which is the truth but a poor store listing. The journal
+           seedSyncedDevice() wrote through setLogs() is rendered by the real
+           code path, provenance labels and all. */
         logFormOpen = false;
         editingLogIndex = null;
-        if (typeof renderLog === "function") renderLog();
+        rerender();
         setTab("log");
       } else if (shot === "pro") {
         subscriptionPrices = fixturePrices;
@@ -281,7 +392,7 @@ const screenshotJs = `
         setTab("pro");
       } else {
         scoreBreakdownOpen = false;
-        if (typeof renderToday === "function") renderToday();
+        rerender();
         setTab("today");
       }
       // Nothing to re-bind: handlers are delegated once from the document.
@@ -290,15 +401,43 @@ const screenshotJs = `
       // The app scrolls <main>, not the window: main is height:100% with
       // overflow-y:auto. Scrolling the window here did nothing.
       const scroller = document.querySelector("main");
+      /* What each capture is named for has to be what is in the frame. Three
+         were not: 07 and 08 both sat at the top of Bugs and were the same
+         image, byte for byte, of the Hatch ID assistant; 03 showed one card of
+         the "ranked" list and 04 the same screen with the detail it is named
+         for below the fold; and 06 put its heading 8px from the top of the
+         scroller, under the status-bar scrim. These land on the element the
+         shot is named for with the app's own scrollAppTo(), which measures
+         against <main> and clears the safe-area inset and the scrim. */
+      const landOn = {
+        waters: "#waters .waters-main-list",
+        "waters-detail": '#waters .waters-main-list [data-water="lower-deschutes"]',
+        pack: "#today .pack-box",
+        bugs: "#bugs .bug-card.active",
+        "bugs-barr": "#bugs .bug-card.active .fly-library"
+      };
+      // The heading above the target belongs in the frame with it.
+      const headingFor = (target) => {
+        const previous = target.previousElementSibling;
+        return previous && previous.matches(".section-title, .waters-list-head") ? previous : target;
+      };
       const applyScroll = () => {
         if (!scroller) return;
-        if (shot === "pack") {
-          const target = document.querySelector(".section-title");
-          if (!target) throw new Error("pack shot: .section-title not found");
-          scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
-        } else {
-          scroller.scrollTop = 0;
-        }
+        scroller.scrollTop = 0;
+        const selector = landOn[shot];
+        if (!selector) return;
+        const target = document.querySelector(selector);
+        if (!target) throw new Error(shot + " shot: " + selector + " not found");
+        const top = headingFor(target);
+        top.dataset.screenshotTarget = "";
+        scrollAppTo("[data-screenshot-target]");
+        delete top.dataset.screenshotTarget;
+        // scrollAppTo leaves 12px under the inset; the scrim is at least 20px
+        // tall with no inset at all, so clear whichever is taller.
+        const scrim = document.querySelector(".status-bar-scrim");
+        const scrimBottom = scrim ? scrim.getBoundingClientRect().bottom : 0;
+        const overlap = scrimBottom + 12 - top.getBoundingClientRect().top;
+        if (overlap > 0) scroller.scrollTop = Math.max(0, scroller.scrollTop - overlap);
       };
       applyScroll();
       if (shot === "pro") document.documentElement.dataset.screenshotOverflow = subscriptionOverflow();
@@ -341,19 +480,52 @@ function prepareHarness() {
   // Base href points at the harness directory, which now holds the artwork, so
   // the document and every subresource live in one tree.
   html = html.replace("<head>", `<head>\n<base href="${pathToFileURL(`${tmpDir}/`).href}">`);
-  html = html
-    .replace("runInitialDataSync();", "/* screenshot harness: live data sync disabled */")
-    .replace("startDailyOpenSyncWatcher();", "/* screenshot harness: sync watcher disabled */");
-  html = html.replace("</head>", `${screenshotClock}\n${screenshotCss}\n</head>`);
-  html = html.replace("</body>", `${screenshotJs}\n</body>`);
+  /* No network in a capture: the launch sync, the March 1 regulations check
+     and the watcher that re-runs both when the page becomes visible are taken
+     out of the launch sequence. All three, as one block, and loudly: a plain
+     .replace() of each call silently did nothing if the app's launch sequence
+     changed, and the first "checkRegulationsAnnual();" in the file is not the
+     launch call at all. */
+  const launchCalls = "    runInitialDataSync();\n    checkRegulationsAnnual();\n    startDailyOpenSyncWatcher();\n";
+  if (html.split(launchCalls).length !== 2) {
+    throw new Error("The app's launch sequence changed: expected runInitialDataSync(), checkRegulationsAnnual() and startDailyOpenSyncWatcher() together, once. Update prepareHarness().");
+  }
+  html = html.replace(launchCalls, "    /* screenshot harness: launch sync, regulations check and sync watcher disabled */\n");
+  for (const [anchor, insert] of [["</head>", `${screenshotClock}\n${screenshotCss}\n</head>`], ["</body>", `${screenshotJs}\n</body>`]]) {
+    if (html.split(anchor).length !== 2) throw new Error(`Expected exactly one ${anchor} in the app HTML.`);
+    html = html.replace(anchor, insert);
+  }
   writeFileSync(harnessPath, html);
 }
 
+// Every file this script writes, and nothing else, is in this list: it is what
+// cleanOutputs() removes, what the manifest hashes and what the release check
+// expects to find. The subscription review screenshots are the Pro screen at
+// each price; App Review uses an iPad, so both devices are generated.
+const subscriptionShots = [
+  { device: "iphone", plan: "monthly", price: "6.99", viewport: { width: 500, height: 1082 }, size: { width: 1242, height: 2688 } },
+  { device: "iphone", plan: "annual", price: "49.99", viewport: { width: 500, height: 1082 }, size: { width: 1242, height: 2688 } },
+  { device: "ipad", plan: "monthly", price: "6.99", viewport: { width: 768, height: 1024 }, size: { width: 2064, height: 2752 } },
+  { device: "ipad", plan: "annual", price: "49.99", viewport: { width: 768, height: 1024 }, size: { width: 2064, height: 2752 } }
+];
+const subscriptionShotPath = (shot) => resolve(metadataDir, `${shot.device}-${shot.plan}-subscription-${shot.price}.png`);
+
+function outputPaths() {
+  return [
+    ...shots.map(([shotId]) => resolve(iphoneDir, `${shotId}.png`)),
+    ...shots.map(([shotId]) => resolve(ipadDir, `${shotId}.png`)),
+    ...subscriptionShots.map(subscriptionShotPath)
+  ];
+}
+
+/* Removes what this script is about to write. It used to delete the three
+   output directories outright, and with them the two iPad subscription
+   screenshots that were committed, that the review checklist recommends, and
+   that nothing here regenerated. */
 function cleanOutputs() {
-  [rawDir, iphoneDir, ipadDir, metadataDir].forEach((dir) => {
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-  });
+  rmSync(rawDir, { recursive: true, force: true });
+  [rawDir, iphoneDir, ipadDir, metadataDir].forEach((dir) => mkdirSync(dir, { recursive: true }));
+  outputPaths().forEach((path) => rmSync(path, { force: true }));
 }
 
 function runChromeScreenshot(device, shotId, shotKey, viewport) {
@@ -376,13 +548,13 @@ function runChromeScreenshot(device, shotId, shotKey, viewport) {
   return rawPath;
 }
 
-function runSubscriptionScreenshot(plan, viewport) {
-  const rawPath = resolve(rawDir, `metadata-${plan}.png`);
-  const url = `${pathToFileURL(harnessPath).href}?device=iphone&shot=pro&billing=${plan}`;
+function runSubscriptionScreenshot(device, plan, viewport) {
+  const rawPath = resolve(rawDir, `metadata-${device}-${plan}.png`);
+  const url = `${pathToFileURL(harnessPath).href}?device=${device}&shot=pro&billing=${plan}`;
   try {
     execFileSync(chrome, [
       ...baseChromeFlags,
-      `--user-data-dir=${resolve(tmpDir, `chrome-metadata-${plan}`)}`,
+      `--user-data-dir=${resolve(tmpDir, `chrome-metadata-${device}-${plan}`)}`,
       `--window-size=${viewport.width},${viewport.height}`,
       "--force-device-scale-factor=1",
       "--run-all-compositor-stages-before-draw",
@@ -396,14 +568,13 @@ function runSubscriptionScreenshot(plan, viewport) {
   return rawPath;
 }
 
-function verifySubscriptionLayout(plan) {
-  const viewport = { width: 500, height: 1082 };
-  const url = `${pathToFileURL(harnessPath).href}?device=iphone&shot=pro&billing=${plan}`;
+function verifySubscriptionLayout(device, plan, viewport) {
+  const url = `${pathToFileURL(harnessPath).href}?device=${device}&shot=pro&billing=${plan}`;
   let html = "";
   try {
     html = execFileSync(chrome, [
       ...baseChromeFlags,
-      `--user-data-dir=${resolve(tmpDir, `chrome-layout-${plan}`)}`,
+      `--user-data-dir=${resolve(tmpDir, `chrome-layout-${device}-${plan}`)}`,
       `--window-size=${viewport.width},${viewport.height}`,
       "--force-device-scale-factor=1",
       "--dump-dom",
@@ -415,7 +586,7 @@ function verifySubscriptionLayout(plan) {
   }
   const overflow = html.match(/data-screenshot-overflow="([^"]+)"/)?.[1];
   if (overflow !== "none") {
-    throw new Error(`Subscription screenshot layout failed for ${plan}: overflow=${overflow || "missing"}`);
+    throw new Error(`Subscription screenshot layout failed for ${device} ${plan}: overflow=${overflow || "missing"}`);
   }
 }
 
@@ -438,12 +609,9 @@ function generateDevice(device, viewport, size, outDir) {
 }
 
 function generateSubscriptionMetadata() {
-  const viewport = { width: 500, height: 1082 };
-  const size = { width: 1242, height: 2688 };
-  for (const [plan, price] of [["monthly", "6.99"], ["annual", "49.99"]]) {
-    const rawPath = runSubscriptionScreenshot(plan, viewport);
-    const outPath = resolve(metadataDir, `iphone-${plan}-subscription-${price}.png`);
-    resizeForStore(rawPath, outPath, size);
+  for (const shot of subscriptionShots) {
+    const rawPath = runSubscriptionScreenshot(shot.device, shot.plan, shot.viewport);
+    resizeForStore(rawPath, subscriptionShotPath(shot), shot.size);
   }
 }
 
@@ -451,15 +619,27 @@ function sha256(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+/* The hash of every screenshot, with the hashes of the app and of this script.
+   It listed four of the twenty-two, so eighteen could be stale, hand-edited or
+   left over from another build with the freshness check passing. The file is
+   still called subscription-review-manifest.json: the release check and the
+   review checklist know it by that name. */
 function writeSubscriptionManifest() {
-  const outputs = [
-    resolve(iphoneDir, "10-pro-upgrade.png"),
-    resolve(ipadDir, "10-pro-upgrade.png"),
-    resolve(metadataDir, "iphone-monthly-subscription-6.99.png"),
-    resolve(metadataDir, "iphone-annual-subscription-49.99.png")
-  ];
+  const outputs = outputPaths();
+  const missing = outputs.filter((path) => !existsSync(path));
+  if (missing.length) throw new Error(`Screenshots were not written:\n  ${missing.join("\n  ")}`);
+  // Anything else in the output directories is not ours and is not hashed -
+  // but it would be uploaded with the rest, so say so.
+  const expected = new Set(outputs);
+  for (const dir of [iphoneDir, ipadDir, metadataDir]) {
+    for (const name of readdirSync(dir)) {
+      if (name.endsWith(".png") && !expected.has(resolve(dir, name))) {
+        console.warn(`Warning: ${relative(root, resolve(dir, name))} is not produced by this script and is not in the manifest.`);
+      }
+    }
+  }
   const manifest = {
-    version: 1,
+    version: 2,
     sourceSha256: sha256(sourceHtml),
     generatorSha256: sha256(generatorPath),
     outputs: Object.fromEntries(outputs.map((path) => [relative(root, path).replaceAll("\\", "/"), sha256(path)]))
@@ -470,12 +650,12 @@ function writeSubscriptionManifest() {
 ensureTools();
 prepareHarness();
 cleanOutputs();
-verifySubscriptionLayout("monthly");
-verifySubscriptionLayout("annual");
+for (const shot of subscriptionShots) verifySubscriptionLayout(shot.device, shot.plan, shot.viewport);
 generateDevice("iphone", { width: 500, height: 1082 }, { width: 1242, height: 2688 }, iphoneDir);
 generateDevice("ipad", { width: 768, height: 1024 }, { width: 2064, height: 2752 }, ipadDir);
 generateSubscriptionMetadata();
 writeSubscriptionManifest();
 console.log(`Created ${shots.length} iPhone screenshots in ${iphoneDir}`);
 console.log(`Created ${shots.length} iPad screenshots in ${ipadDir}`);
-console.log(`Created monthly and annual IAP review screenshots in ${metadataDir}`);
+console.log(`Created ${subscriptionShots.length} subscription review screenshots (iPhone and iPad, monthly and annual) in ${metadataDir}`);
+console.log(`Wrote the hash of all ${outputPaths().length} screenshots to ${relative(root, subscriptionManifestPath)}`);
