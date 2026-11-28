@@ -218,7 +218,7 @@ def main() -> int:
     # The catch form's own input. `type="file"` anywhere used to satisfy this,
     # and Snap a bug has two file inputs of its own.
     render_log = js_function(web, "function renderLog() {")
-    log_form = re.search(r'<form class="log-form-panel" id="logForm">.*?</form>', render_log, re.DOTALL)
+    log_form = re.search(r'<form class="log-form-panel" id="logForm"[^>]*>.*?</form>', render_log, re.DOTALL)
     require(log_form is not None, "the catch form is missing from renderLog")
     require(
         '<input name="photo" type="file" accept="image/*">' in log_form.group(0),
@@ -1044,7 +1044,8 @@ def main() -> int:
     require(
         location_expiry is not None and 1 <= int(location_expiry.group(1)) <= 24
         and re.search(
-            r"if \(age === null \|\| age > LOCATION_EXPIRY_HOURS\) \{\s*localStorage\.removeItem\(USER_LOCATION_KEY\);\s*return null;",
+            # Further `||` reasons to discard are fine; an `&&` could keep an old one.
+            r"if \(age === null \|\| age > LOCATION_EXPIRY_HOURS(?: \|\| [^&\n]*?)?\) \{\s*localStorage\.removeItem\(USER_LOCATION_KEY\);\s*return null;",
             read_location,
         ) is not None,
         "a saved location is used forever again, whatever its age: readUserLocation must drop one older than LOCATION_EXPIRY_HOURS",

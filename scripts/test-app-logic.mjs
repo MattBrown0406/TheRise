@@ -450,9 +450,10 @@ assert(app.esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;" && app.attr(`<>&"'`) === 
   assert(card.includes("PMD &quot;Sparkle&quot; &lt;img src=x"), "catch-log fly names are escaped at the render site");
   vm.runInContext("editingLogIndex = 0; logFormOpen = true", context);
   context.renderLog();
-  const form = (elementFor("#log").innerHTML.match(/<form class="log-form-panel" id="logForm">[\s\S]*?<\/form>/) || [""])[0];
-  assert(form.includes('<input name="fly" value="PMD &quot;Sparkle&quot; &lt;img src=x onerror=&quot;window.__xss = 1&quot;&gt;"') && !form.includes("<img src=x"),
-    "the edit form escapes the fly value");
+  const form = (elementFor("#log").innerHTML.match(/<form class="log-form-panel" id="logForm"[^>]*>[\s\S]*?<\/form>/) || [""])[0];
+  const flyField = (form.match(/<input name="fly"[^>]*>/) || [""])[0];
+  assert(flyField.includes('value="PMD &quot;Sparkle&quot; &lt;img src=x onerror=&quot;window.__xss = 1&quot;&gt;"') && !form.includes("<img src=x"),
+    `the edit form escapes the fly value (${flyField.slice(0, 80)})`);
   vm.runInContext("editingLogIndex = null; logFormOpen = false", context);
   app.setLogs([]);
 }
