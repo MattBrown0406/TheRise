@@ -32,12 +32,22 @@ registered, the page sends:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `waterId`, `waterName` | string | The water on screen. |
-| `primeWindowState` | `"before" \| "during" \| "after" \| "unknown"` | As computed by `primeWindowCountdown()`. |
-| `primeWindowStart`, `primeWindowEnd` | ISO 8601 string with milliseconds, or `null` | Real instants on Oregon's clock; `null` when wind decides the window. |
+| `primeWindowState` | `"before" \| "during" \| "after" \| "unknown" \| "closed"` | As computed by `onWaterWindow()`: `primeWindowCountdown()`'s state, or `"closed"` when the water is in its closed ODFW season or typically snowed in today. A closed water has no window: draw `closedLabel` where the countdown would be, and no timer. |
+| `closedLabel` | string | Always present. With `"closed"`, the label the app shows in place of the countdown - `"Closed season (ODFW)"` (or `"Closed season (2026 rules)"` while the bundled summary may be out of date) or `"Typically snowed in"`; print it as sent. An empty string in every other state. |
+| `primeWindowStart`, `primeWindowEnd` | ISO 8601 string with milliseconds, or `null` | Real instants on Oregon's clock; `null` when wind decides the window, and always `null` when the state is `"closed"`. |
 | `flow`, `temp` | string | Display text exactly as the app shows it (`"4,160 cfs"`, `"53 F"`). |
 | `flowSource`, `tempSource` | `"measured" \| "stale" \| "reference" \| "unavailable"` | Provenance. Every native surface must print it beside the number, as the app does. |
 | `nextFly` | string | The fly On the water is currently suggesting. |
 | `fishToday` | number | Fish logged on this water today (Pacific date). |
+
+`"closed"` was added after the Swift in `ios/pending/LiveActivity/` was
+written. `RiseOnWaterAttributes.ContentState` needs a `closedLabel` field,
+`RiseLiveActivityController` has to read it, and every view (Lock Screen,
+Dynamic Island expanded / compact / minimal) has to draw the label instead of
+a timer for that state. As first written the views choose what to draw from
+the two dates alone, so a closed water - both `null` - would read "Prime
+window: first calm hour" until they check the state. **Fish on!** stays
+available in the app in the closed state, so `fishToday` can still change.
 
 The page de-duplicates: it only posts when the JSON of `content` changed. The
 15-second countdown tick posts nothing, because the system draws the countdown

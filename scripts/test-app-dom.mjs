@@ -3038,22 +3038,41 @@ try {
       saveActiveWater("crooked");
       activateTab("trip");
       renderTrip();
-      const block = document.querySelector("#trip .regs-block");
+      const block = () => document.querySelector("#trip .regs-block");
+      const line = block()?.querySelector(".regs-check-line")?.textContent.trim();
+      const link = [...(block()?.querySelectorAll("a") || [])].some((anchor) => /myodfw\.com/.test(anchor.href));
+      // R7: the 2027 booklet is published before 2027 starts. The block is
+      // read on both sides of Jan 1, whatever day the suite runs on.
+      const realKey = pacificDateKey;
+      const on = (dateKey) => {
+        window.pacificDateKey = (date) => (date ? realKey(date) : dateKey);
+        renderTrip();
+        return {
+          warning: block()?.querySelector(".regs-stale")?.textContent.trim() || "",
+          upcoming: block()?.querySelector(".regs-upcoming")?.textContent.trim() || "",
+          verify: block()?.querySelectorAll(".regs-verify").length,
+          status: block()?.querySelector(".regs-status")?.textContent.trim()
+        };
+      };
+      const december = on("2026-12-20");
+      const january = on("2027-01-02");
+      window.pacificDateKey = realKey;
       return {
         record: readRegulationsCheck(),
         checks: window.__requests.filter((url) => url === REGS_CHECK_URL).length,
-        warning: block?.querySelector(".regs-stale")?.textContent.trim(),
-        status: block?.querySelector(".regs-status")?.textContent.trim(),
-        line: block?.querySelector(".regs-check-line")?.textContent.trim(),
-        link: [...(block?.querySelectorAll("a") || [])].some((link) => /myodfw\.com/.test(link.href))
+        line, link, december, january
       };
     });
     assert(result.record.ok && result.record.publishedYear === 2027, `the check stored the newest booklet the page names (${JSON.stringify(result.record)})`);
     assert(result.checks === 1, `with one request to ODFW (${result.checks})`);
-    assert(result.warning === "Verify with ODFW: ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish.",
-      `the Regulations block warns that the summary may be out of date (${result.warning})`);
-    assert(/\(2026 rules\)$/.test(result.status || ""), `the season label names the bundled year (${result.status})`);
-    assert(/^Checked for new ODFW regulations /.test(result.line || "") && result.link, `and says when it checked, with the ODFW link (${result.line})`);
+    assert(/^Checked for new ODFW regulations /.test(result.line || "") && result.link, `the block says when it checked, with the ODFW link (${result.line})`);
+    assert(result.december.upcoming === "ODFW's 2027 regulations take effect Jan 1. Until then the 2026 rules summarized here apply.",
+      `in December 2026 the block says the 2027 regulations take effect Jan 1 (${result.december.upcoming})`);
+    assert(result.december.warning === "" && result.december.verify === 0 && /\(ODFW\)$/.test(result.december.status || ""),
+      `without a warning, a Verify note or a "(2026 rules)" label while the 2026 rules are in force (${result.december.status})`);
+    assert(result.january.warning === "Verify with ODFW: ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish.",
+      `from Jan 1 2027 the block warns that the summary may be out of date (${result.january.warning})`);
+    assert(/\(2026 rules\)$/.test(result.january.status || "") && result.january.upcoming === "", `and the season label names the bundled year (${result.january.status})`);
     await page.close();
   }
 
@@ -4139,6 +4158,216 @@ try {
     assert(kept.typedFly.sameForm && kept.typedFly.water === "crooked" && kept.typedFly.fly === "My Own Fly #12" && kept.typedFly.files === 1,
       `a fly the angler typed is not replaced by the next water's default (${JSON.stringify(kept.typedFly)})`);
     assert(kept.again.sameForm && kept.again.notes === "STILL HERE" && kept.again.fly === "My Own Fly #12", "Log Catch for the water already in the form leaves the draft alone");
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Audit round 3 (R4): On the water on a closed or snowed-in water shows the label, not a countdown");
+
+  {
+    const before = `
+      window.__liveActivity = [];
+      window.webkit = { messageHandlers: { riseLiveActivity: { postMessage: (message) => window.__liveActivity.push(JSON.parse(JSON.stringify(message))) } } };
+    `;
+    const page = await openApp(browser, { before, viewport: { width: 390, height: 844 } });
+    const result = await page.evaluate(async () => {
+      // Nov 28: East Lake's road is typically gated, the Crooked is open.
+      const realKey = pacificDateKey;
+      window.pacificDateKey = () => "2026-11-28";
+      const read = () => {
+        const block = document.querySelector("#trip [data-on-water-window]");
+        const button = document.querySelector("#trip [data-fish-on]");
+        const rect = button?.getBoundingClientRect();
+        return {
+          state: block?.dataset.onWaterWindow,
+          text: block?.querySelector("[data-on-water-countdown]")?.textContent.trim(),
+          detail: block?.querySelector("small")?.textContent.trim(),
+          fishOn: Boolean(button) && !button.disabled && rect.height >= 64,
+          screen: document.querySelector("#trip [data-on-water-view]")?.textContent.replace(/\s+/g, " ") || ""
+        };
+      };
+      saveActiveWater("east-lake");
+      renderAll();
+      activateTab("trip");
+      document.querySelector("#trip [data-on-water-open]").click();
+      const snowed = read();
+      tickOnWater();
+      const afterTick = read();
+      const posted = window.__liveActivity.length;
+      document.querySelector("#trip [data-fish-on]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const logged = getLogs()[0]?.waterId;
+      // All Waters picks an open water: the countdown is back.
+      saveActiveWater("crooked");
+      renderAll();
+      const open = read();
+      window.pacificDateKey = realKey;
+      return { snowed, afterTick, posted, logged, open, messages: window.__liveActivity };
+    });
+    assert(result.snowed.state === "closed" && result.snowed.text === "Typically snowed in" && /TripCheck/.test(result.snowed.detail || ""),
+      `East Lake on Nov 28 shows "Typically snowed in" where the countdown was (${result.snowed.text} / ${result.snowed.detail})`);
+    assert(!/Prime window (starts|ends) in|has passed for today/.test(result.snowed.screen), "and no countdown anywhere on the view");
+    assert(result.afterTick.text === "Typically snowed in" && result.afterTick.state === "closed" && result.posted === 1,
+      `the 15-second tick leaves the label alone and posts nothing new (${result.posted} message)`);
+    const start = result.messages[0];
+    assert(start?.action === "start" && start.waterId === "east-lake" && start.primeWindowState === "closed" && start.closedLabel === "Typically snowed in"
+      && start.primeWindowStart === null && start.primeWindowEnd === null,
+      `the Live Activity is started in the closed state with its label (${JSON.stringify({ state: start?.primeWindowState, label: start?.closedLabel })})`);
+    assert(result.snowed.fishOn && result.logged === "east-lake", "Fish on! stays, full size, and still logs the catch");
+    const moved = result.messages.filter((message) => message.waterId === "crooked").pop();
+    assert(["before", "during", "after", "unknown"].includes(result.open.state) && /^Prime window/.test(result.open.text || "")
+      && moved && moved.primeWindowState === result.open.state && moved.closedLabel === "",
+      `an open water counts down again, and the Live Activity is told (${result.open.state}: ${result.open.text})`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Audit round 3 (R5): Set alerts on a hidden water shows that one card, and un-hides nothing");
+
+  {
+    const page = await openApp(browser);
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise((done) => requestAnimationFrame(done));
+      const top = topRecommendedWater().id;
+      toggleSavedWater(top);
+      toggleHiddenWater(top);
+      const other = rankedWatersForCurrentMode().find((water) => water.id !== top).id;
+      toggleHiddenWater(other);
+      renderAll();
+      const topAfterHide = topRecommendedWater().id;
+      const card = (id) => document.querySelector(`#waters [data-water="${id}"]:not(.water-chip-card)`);
+      const setAlerts = async () => {
+        activateTab("today");
+        document.querySelector(`#today [data-edit-alerts="${top}"]`).click();
+        await frame();
+      };
+      await setAlerts();
+      const editor = document.querySelector(`#waters [data-alert-editor="${top}"]`);
+      const rect = editor?.getBoundingClientRect();
+      const opened = {
+        screen: activeScreenId(),
+        visible: Boolean(rect) && rect.top >= 0 && rect.top < window.innerHeight,
+        label: card(top)?.querySelector(".water-rank-label")?.textContent.trim() || "",
+        showButton: card(top)?.querySelector("[data-hide-water]")?.textContent.trim() || "",
+        otherCard: Boolean(card(other)),
+        toggle: document.querySelector("#waters [data-show-hidden]")?.textContent.trim() || "",
+        showHiddenWaters,
+        count: document.querySelector("#waters .waters-list-head span")?.textContent.trim() || "",
+        headline: document.querySelector("#watersHeadline h1")?.textContent.trim() || "",
+        topPick: topRecommendedWater().id
+      };
+      // Today's best option, with the card still open on Waters.
+      renderToday();
+      const todayBest = document.querySelector('#today .command-card.primary[data-go="waters"] strong')?.textContent || "";
+      // Leaving Waters ends it.
+      activateTab("today");
+      activateTab("waters");
+      const afterLeaving = Boolean(card(top));
+      // Collapsing the card ends it too.
+      await setAlerts();
+      const reopened = Boolean(card(top));
+      card(top).querySelector(".water-rank-label").click();
+      await frame();
+      const afterCollapse = Boolean(card(top));
+      // Show puts the water back in the list for good.
+      await setAlerts();
+      card(top).querySelector("[data-hide-water]").click();
+      await frame();
+      return {
+        top, other, topAfterHide, opened, todayBest, afterLeaving, reopened, afterCollapse,
+        topName: waterById(top).name,
+        shown: { card: Boolean(card(top)), hidden: hiddenWaterIds.includes(top), otherCard: Boolean(card(other)) }
+      };
+    });
+    assert(result.topAfterHide !== result.top, `hiding the top pick moves the top pick (${result.top} > ${result.topAfterHide})`);
+    assert(result.opened.screen === "waters" && result.opened.visible && result.opened.showButton === "Show" && /^Hidden/.test(result.opened.label),
+      `Set alerts opens the hidden water's card with its editor on screen, marked hidden (${result.opened.label})`);
+    assert(!result.opened.otherCard && result.opened.showHiddenWaters === false && /^Hidden 2$/.test(result.opened.toggle) && /2 hidden/.test(result.opened.count),
+      `the other hidden water stays hidden and Showing Hidden stays off (${result.opened.toggle}; ${result.opened.count})`);
+    assert(result.opened.topPick === result.topAfterHide && result.opened.headline !== result.topName && !result.todayBest.includes(result.topName),
+      `the hidden water is not the top pick again - on Waters or as Today's best option (${result.opened.topPick}; ${result.todayBest})`);
+    assert(!result.afterLeaving, "leaving Waters takes the card off the list again");
+    assert(result.reopened && !result.afterCollapse, "and so does collapsing it");
+    assert(result.shown.card && !result.shown.hidden && !result.shown.otherCard, "Show on that card un-hides that water, and only that water");
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Audit round 3 (R8): a snap photo whose blob: URL does not load is shown from the data URL");
+
+  {
+    // createObjectURL "works" but its URL is dead on arrival - the case a
+    // try/catch around createObjectURL cannot see.
+    const before = `
+      window.__blobUrls = 0;
+      const realCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        const url = realCreate(blob);
+        URL.revokeObjectURL(url);
+        window.__blobUrls += 1;
+        return url;
+      };
+    `;
+    const page = await openApp(browser, { before });
+    const feed = `async (shade) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 300;
+      canvas.height = 200;
+      const context = canvas.getContext("2d");
+      context.fillStyle = shade;
+      context.fillRect(0, 0, 300, 200);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "bug.png", { type: "image/png" }));
+      const input = document.querySelector("#bugs [data-snap-photo]");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      for (let i = 0; i < 100 && snapBug.status === "loading"; i += 1) await new Promise((done) => setTimeout(done, 30));
+    }`;
+    const result = await page.evaluate(async (feedSource) => {
+      const feed = eval(`(${feedSource})`);
+      const settled = async (image) => {
+        for (let i = 0; i < 100 && !(image.complete && image.naturalWidth > 0); i += 1) await new Promise((done) => setTimeout(done, 30));
+        return image.complete && image.naturalWidth > 0;
+      };
+      proAccessActive = true;
+      renderAll();
+      activateTab("bugs");
+      const errorListeners = window.__listenerCount(document, "error");
+      await feed("rgb(100, 120, 40)");
+      const first = document.querySelector("#bugs .snap-photo");
+      const loaded = await settled(first);
+      const sameNode = document.querySelector("#bugs .snap-photo") === first;
+      const made = window.__blobUrls;
+      // A trait tap repaints with result cards: they use the data URL too.
+      document.querySelector("#bugs [data-snap-choice]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const images = [...document.querySelectorAll("#bugs img[data-snap-img]")];
+      const allLoaded = (await Promise.all(images.map(settled))).every(Boolean);
+      // The next photo this session does not try a blob: URL again.
+      await feed("rgb(180, 30, 30)");
+      const second = document.querySelector("#bugs .snap-photo");
+      for (let index = 0; index < 20; index += 1) renderAll();
+      return {
+        errorListeners, loaded, sameNode, made, allLoaded,
+        srcAfter: first.getAttribute("src").slice(0, 15),
+        images: images.length,
+        imageSrcs: images.every((image) => image.getAttribute("src").startsWith("data:image/jpeg")),
+        secondSrc: second.getAttribute("src").slice(0, 15),
+        secondLoaded: await settled(second),
+        madeAfterSecond: window.__blobUrls,
+        unusable: typeof snapBlobUrlsUnusable !== "undefined" && snapBlobUrlsUnusable,
+        listenersAfter: window.__listenerCount(document, "error"),
+        perImage: window.__listeners.filter((entry) => entry.type === "error" && entry.target instanceof HTMLImageElement).length
+      };
+    }, feed);
+    assert(result.made === 1 && result.loaded && result.srcAfter === "data:image/jpeg" && result.sameNode,
+      `when the photo's blob: URL fails to load, the same image is switched to the data URL and loads (${result.made} blob: URL made; now ${result.srcAfter})`);
+    assert(result.images >= 2 && result.imageSrcs && result.allLoaded, `the result cards' copies of the photo load from it too (${result.images} images)`);
+    assert(result.unusable && result.secondSrc === "data:image/jpeg" && result.secondLoaded && result.madeAfterSecond === 1,
+      `and the next photo this session skips the blob: URL (${result.madeAfterSecond} made in all)`);
+    assert(result.errorListeners === 1 && result.listenersAfter === 1 && result.perImage === 0,
+      `one delegated error listener on the document, none per image, however often it repaints (${result.listenersAfter})`);
     await page.close();
   }
 

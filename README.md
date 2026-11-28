@@ -204,6 +204,14 @@ Catch photos are read off the main thread in `RisePhotoSchemeHandler`, which
 tracks its live tasks so a cancelled load is dropped instead of calling back
 into a task WebKit has finished with.
 
+An open new-entry form is kept through repaints so a draft, and its chosen
+photo, survive them. **Log Catch** names a water, so it must not inherit a
+form opened for another one (`retargetKeptLogForm`): an untouched kept form is
+dropped and a fresh one is built for the requested water; a form with a draft
+in it keeps everything the angler typed and moves to the requested water,
+taking that water's default fly only if the fly field still held the old
+default. The form's water decides the catch's `waterId` and its readings.
+
 ## Snap a bug is photo-assisted, not photo recognition
 
 Snap a bug (Bugs screen, Pro) takes a photo with `<input type="file"
@@ -222,6 +230,12 @@ those confirmed answers are scored.
   Clear or replace; the JPEG data URL is kept only for the attach path.
   Inlining the data URL in the workspace and every result card put megabytes
   of HTML into each repaint of a trait tap.
+- A `blob:` URL that is made but does not *load* (unverified in WKWebView
+  under `loadFileURL`) falls back to the data URL: one delegated `error`
+  listener, on the capture phase because image errors do not bubble, swaps
+  the snap photo images in place (`snapPhotoLoadFailed`) and the rest of the
+  session uses data URLs. It is registered once in `bindDelegatedEvents`,
+  never on the `<img>`.
 - A tap is mapped to the photo by its fraction of the displayed image, so CSS
   scaling and `devicePixelRatio` both cancel out; a ~3pt patch is averaged.
 - `classifyBugColour` is a short HSL rule list, documented where it is
@@ -293,12 +307,15 @@ season, light wind").
   while anything else can be fished, and carries "Typically snowed in" on its
   rank card, saved and recent chips, why-card, Trip hero and Today hero the way
   a closed season carries "Closed season (ODFW)" (`waterClosedLabel`). Neither
-  shows a prime window or countdown.
+  shows a prime window or countdown - on the cards, in the why-card's first
+  line, in Fish This Plan, or on On the water (`onWaterWindow`).
 - **Best day.** Today stops being offered as the best day once the Pacific
   hour is past the water's prime window, or 5 PM when it has none. A water
   with no best day says why: "Closed season (ODFW) all week", "Typically
-  snowed in all week", "Closed or snowed in all week" or "No open day this
-  week".
+  snowed in all week", "Closed or snowed in all week" - or, when today is
+  open and scored but its window is over and nothing after it is open,
+  "Today's window has passed - closed season (ODFW) the rest of the week"
+  ("typically snowed in", or "closed or snowed in", by what closes the rest).
 - **Offline or no forecast** says so and shows no day. Nothing is invented.
 
 ## Fishing regulations
@@ -333,7 +350,12 @@ apply - check ODFW before you fish."
   the newest "20XX Oregon Sport Fishing Regulations" it names in
   `riseRegsCheck.v1`. It is marked done only when it read a year; a failed or
   offline attempt retries on a later open, at most once a day. If ODFW names a
-  newer booklet, every Regulations block says the summary may be out of date.
+  newer booklet, every Regulations block says the summary may be out of date -
+  from Jan 1 (Pacific) of that booklet's year. ODFW publishes next year's
+  booklet before the year starts, and until it does the bundled rules are the
+  ones in force: the block then only adds "ODFW's 2027 regulations take
+  effect Jan 1. Until then the 2026 rules summarized here apply."
+  (`regulationsUpcomingNotice`), and no entry or label is downgraded.
   A new booklet takes effect Jan 1, so from Jan 1 of any later Pacific year the
   calendar alone says so ("ODFW's 2027 regulations took effect Jan 1. This
   summary is from 2026 - check ODFW before you fish.") whether or not a check
@@ -377,6 +399,11 @@ Unsaving a water removes its alert.
   re-sends the great-day schedule. A reply that changes nothing repaints
   nothing; one that does, while an alert field has focus, patches the status
   line in place so the keyboard stays up.
+- **Editing a range repaints nothing either**, so `setAlertField` patches the
+  line under the range in place (`alertFlowNote`): a minimum at or above the
+  maximum sends the container no flow rule, and the editor says "Set a
+  minimum below the maximum, or this alert stays off." at once, and stops
+  saying it when the range is fixed.
 - **Order.** The container runs alert messages one after another on one
   chained task, so a schedule never reads rules that `setRules` has not
   written yet. Great-day notifications fire on a time interval to the 6 PM
@@ -384,9 +411,15 @@ Unsaving a water removes its alert.
   instant, and a new plan withdraws only the days it no longer holds.
 - **Hidden waters.** Hiding a saved water pauses its alerts: its rules are
   kept, but it is not sent to the container (which withdraws what it held),
-  not scheduled and not fetched for. The planner lists it as "(hidden - alerts
-  paused)", *Set alerts* shows hidden waters so its card is there, and showing
-  it again resumes them.
+  not scheduled and not fetched for - including when an alert is turned on
+  while it is hidden. The planner lists it as "(hidden - alerts paused)", and
+  showing it again resumes them: the rules are sent, its forecast is loaded,
+  and iOS is asked for permission if it has not answered yet (an alert turned
+  on while hidden sent no rule, so that is the first chance to ask).
+  *Set alerts* on a hidden water draws that one card on Waters
+  (`revealHiddenWaterId`) without un-hiding anything: it is rendered outside
+  the ranking, never a top pick, and goes away when the card is collapsed,
+  the water is shown, or the angler leaves Waters.
 
 Natively, `RiseAlerts.swift` (Foundation-only, tested by
 `scripts/test-rise-store.sh`) validates the rules, stores them as JSON in
@@ -459,6 +492,12 @@ block last. The DOM suite holds **Fish on!** wholly above the tab bar at
   dropped.
 - **Undo** keeps its cell, disabled, when it expires after 8 seconds, so Add
   details never moves under a thumb aimed at Undo.
+- **A closed or snowed-in water has no countdown.** `onWaterWindow` wraps
+  `primeWindowCountdown`: when `waterClosedLabel` is set for today the top
+  card carries that label ("Closed season (ODFW)", "Typically snowed in")
+  with state `closed`, and the Live Activity is sent
+  `primeWindowState: "closed"` and the label in `closedLabel`. Fish on! stays:
+  the app does not know the gate is shut, only that it typically is.
 - **A quick log for another water ends the session** rather than moving it:
   the view, its timer and the Live Activity must never disagree about which
   water the next Fish on! lands on. Picking the water from All Waters, or
