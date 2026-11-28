@@ -762,5 +762,24 @@ assert(!partialAccess.isSnowedIn(on: iso("2026-12-10T19:00:00.000Z")), "a partia
 let windowless = RiseWatchAccess(label: "Road", typical: "Typically closed", from: nil, to: nil, partial: nil, snowedIn: true)
 assert(windowless.isSnowedIn(on: iso("2026-12-10T19:00:00.000Z")), "with no usable window, the phone's word is kept")
 
+group("Native fetches stay on their allow-list, on the first hop and after a redirect")
+let fetchHosts: Set<String> = ["waterservices.usgs.gov", "www.myodfw.com"]
+func fetchAllowed(_ text: String) -> Bool {
+    RiseWatchValidation.isAllowedFetchURL(URL(string: text), hosts: fetchHosts)
+}
+assert(fetchAllowed("https://waterservices.usgs.gov/nwis/iv/?format=json&sites=14103000"), "an https URL on the list is allowed")
+assert(fetchAllowed("https://WWW.MYODFW.COM/fishing"), "the host is compared without case")
+assert(fetchAllowed("https://waterservices.usgs.gov:443/nwis/iv/"), "the default port may be spelled out")
+assert(!fetchAllowed("http://waterservices.usgs.gov/nwis/iv/"), "plain http is refused")
+assert(!fetchAllowed("https://example.com/nwis/iv/"), "a host off the list is refused")
+assert(!fetchAllowed("https://waterservices.usgs.gov.example.com/"), "as is a host that only starts like one on it")
+assert(!fetchAllowed("https://waterservices.usgs.gov:8443/nwis/iv/"), "another port is refused")
+assert(!fetchAllowed("https://user:secret@waterservices.usgs.gov/nwis/iv/"), "credentials in the URL are refused")
+assert(!fetchAllowed("https://waterservices.usgs.gov@example.com/"), "a host hidden behind a user name is refused")
+assert(!fetchAllowed("file:///etc/passwd"), "a file URL is refused")
+assert(!RiseWatchValidation.isAllowedFetchURL(nil, hosts: fetchHosts), "no URL is refused")
+assert(RiseWatchValidation.isAllowedFetchURL(RiseUsgs.url(site: "14103000"), hosts: RiseUsgs.allowedHosts), "the Watch's own USGS request passes its own rule")
+assert(!RiseWatchValidation.isAllowedFetchURL(URL(string: "https://api.weather.gov/points/44.05,-121.31"), hosts: RiseUsgs.allowedHosts), "and the Watch follows a redirect nowhere else")
+
 print("\n\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

@@ -76,6 +76,21 @@ enum RiseWatchValidation {
         return site.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.decimalDigits.contains($0) }
     }
 
+    /// Where a native fetch may go, on the first hop and after any redirect:
+    /// https, a host on the list, the default port and no credentials in the
+    /// URL. The iPhone's data bridge and the Watch's USGS read both ask here.
+    static func isAllowedFetchURL(_ url: URL?, hosts: Set<String>) -> Bool {
+        guard let url = url,
+              url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(),
+              hosts.contains(host) else {
+            return false
+        }
+        return true
+    }
+
     /// Plain single-line text of bounded length.
     static func clean(_ text: String, limit: Int = 80) -> String {
         let flattened = text
@@ -821,6 +836,9 @@ struct RiseUsgsReading: Equatable {
 /// not current, and a response with nothing usable is no reading at all.
 enum RiseUsgs {
     static let maxReadingAgeHours: Double = 24
+
+    /// The one host the Watch reads. A redirect anywhere else is not followed.
+    static let allowedHosts: Set<String> = ["waterservices.usgs.gov"]
 
     static func url(site: String) -> URL? {
         guard RiseWatchValidation.isValidSiteId(site) else { return nil }

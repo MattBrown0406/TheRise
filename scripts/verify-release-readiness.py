@@ -560,6 +560,23 @@ def main() -> int:
         "allowedFetchHosts" in allowed_hosts_block,
         "the native fetch bridge has no host allowlist",
     )
+    watch_models_swift = (ROOT / "ios/TheRise/TheRise/RiseWatchModels.swift").read_text(encoding="utf-8")
+    watch_fetch_swift = (ROOT / "ios/TheRiseWatch/TheRiseWatch Watch App/RiseWatchLiveFetch.swift").read_text(encoding="utf-8")
+    require(
+        "willPerformHTTPRedirection" in allowed_hosts_block
+        and "data(for: request, delegate: redirectGuard)" in allowed_hosts_block
+        and "isAllowedFetchURL(request.url, hosts: allowedHosts)" in allowed_hosts_block,
+        "the native fetch bridge follows redirects off its allowlist: every bridge request needs the redirect guard",
+    )
+    require(
+        "willPerformHTTPRedirection" in watch_fetch_swift
+        and "delegate: RiseWatchRedirectGuard()" in watch_fetch_swift,
+        "the Watch's USGS read follows redirects to any host",
+    )
+    require(
+        "url.port == nil || url.port == 443" in watch_models_swift and "url.user == nil" in watch_models_swift,
+        "the native fetch rule no longer refuses another port or credentials in the URL",
+    )
     require(
         "RiseScriptMessageProxy" in allowed_hosts_block,
         "script message handlers are registered without the weak proxy; deinit will never run",

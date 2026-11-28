@@ -3,6 +3,22 @@
 
 import Foundation
 
+/// URLSession follows a redirect to any host unless the task's delegate
+/// refuses it. The Watch reads one host, so a redirect off it is refused; the
+/// request then ends on the redirect's own 3xx status, which is no reading.
+private final class RiseWatchRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        let allowed = RiseWatchValidation.isAllowedFetchURL(request.url, hosts: RiseUsgs.allowedHosts)
+        completionHandler(allowed ? request : nil)
+    }
+}
+
 /// One anonymous read of the public USGS instantaneous-values endpoint, when
 /// the Watch has its own Wi-Fi or cellular. Parsing and every rule about what
 /// counts as a current reading are in RiseUsgs (RiseWatchModels.swift).
@@ -21,13 +37,16 @@ enum RiseWatchLiveFetch {
     }()
 
     static func fetch(site: String) async -> RiseUsgsReading? {
-        guard let url = RiseUsgs.url(site: site) else { return nil }
+        guard let url = RiseUsgs.url(site: site),
+              RiseWatchValidation.isAllowedFetchURL(url, hosts: RiseUsgs.allowedHosts) else {
+            return nil
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, delegate: RiseWatchRedirectGuard())
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
             return RiseUsgs.parse(data, site: site, now: Date())
         } catch {
