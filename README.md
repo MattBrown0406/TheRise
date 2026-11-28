@@ -72,6 +72,30 @@ fresh-install path was never tested and shipped inventing a fishing history.
 Start a test that cares about first-run state with `openApp`, never with a
 reused page.
 
+### Tests on other dates
+
+Both suites assert on text the calendar decides: "Closed season (ODFW)" becomes
+"Closed season (2026 rules)" on Jan 1, 2027, and the Crooked River recommends
+four flies in June and one in January. A test that depends on the date must say
+what day it is - `pinToday("2026-11-18")` in the behaviour suite,
+`openApp(browser, { now: NOVEMBER_2026 })` in the DOM suite - or it passes until
+the day it does not. To find the ones that forgot, either suite runs on a
+shifted clock (`scripts/lib/test-clock.mjs`; the clock is offset, not frozen):
+
+```bash
+RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-logic.mjs
+RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-dom.mjs
+TZ=Asia/Tokyo node scripts/test-app-dom.mjs
+```
+
+`scripts/test-time-travel.sh` (`npm run test:dates`) runs the behaviour suite on
+a fixed list of dates through February 2028 - season boundaries, Jan 1, the
+March 1 check, both DST changes, leap day - and in three other time zones. The
+release check runs it, so the next time bomb fails the release check now, not on
+the day. `scripts/test-time-travel.sh --dom` also runs the DOM suite on four of
+the dates and in two zones (about two minutes each); run it before a release
+and after adding any calendar rule to the app.
+
 Chrome or Chromium is found automatically; override with `RISE_CHROME`. Snap
 Chromium is confined — it has a private `/tmp` and no access to dot-directories —
 so the file under test is staged in a plain directory inside `$HOME`. Override
@@ -369,8 +393,17 @@ apply - check ODFW before you fish."
   way the rules change.
 - **Release check.** `verify-release-readiness.py` fails if any water lacks an
   entry, if a source is not on ODFW's or eRegulations' site, if the March 1
-  check or its storage key is missing, or if the oldest `checked` date is more
-  than 13 months old: stale regulations block a release until re-verified.
+  check or its storage key is missing, if the oldest `checked` date is more
+  than 13 months old, or if today's year in Oregon is later than the bundled
+  `year`: stale regulations block a release until re-verified. A build shipped
+  in 2027 with the 2026 summary would tell every angler, on every water, that
+  its regulations are out of date. If that build has to ship anyway (a crash
+  fix in January, before the new booklet has been read), say so explicitly -
+  the 13-month rule still applies:
+
+  ```bash
+  python3 scripts/verify-release-readiness.py --allow-stale-regulations
+  ```
 
 ## Alerts for saved waters
 

@@ -8,14 +8,20 @@
  * used to be impossible to check without a device.
  *
  * Run: node scripts/test-app-logic.mjs
+ * On another date: RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-logic.mjs
+ * (scripts/test-time-travel.sh runs a list of them.)
  */
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
+import { shiftNodeClock, testNow } from "./lib/test-clock.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Before the app's context is built, so the app is handed the shifted Date.
+if (shiftNodeClock()) console.log(`Clock shifted to ${testNow} (now ${new Date().toISOString()})`);
 
 let failures = 0;
 let checks = 0;
@@ -30,7 +36,16 @@ function assert(condition, label) {
   }
 }
 
+// Set once the app has launched: puts the app back the way launch left it.
+let restoreLaunchState = null;
+
+/* Every group starts from the state the app launched in. Groups used to hand
+   each other whatever they left behind - the home water changed to the Crooked
+   two thirds of the way down and stayed there, a dozen localStorage keys piled
+   up, a debounce armed in one group fired in another - so a test's result
+   depended on which tests ran before it. See keepState(). */
 function group(name) {
+  if (restoreLaunchState) restoreLaunchState();
   console.log(`\n${name}`);
 }
 
@@ -176,6 +191,77 @@ vm.runInContext(`${scriptBody}\n;globalThis.__app = {
 };`, context);
 
 const app = context.__app;
+
+/* The app starts its launch sync and its regulations check as the script is
+   evaluated. With fetch disabled both fail within a few microtasks - but only
+   once this module yields, and it used not to until the first group that
+   awaited something, a thousand lines down. The launch sync then ran inside
+   that group, against that group's stubbed fetchNwsReport, and left a 350 ms
+   NWS-queue pause to fire in whichever later group waited long enough. */
+await new Promise((resolve) => setTimeout(resolve, 0));
+if (app.liveReports.bulkStatus) throw new Error(`the launch sync did not settle with the network disabled (bulkStatus "${app.liveReports.bulkStatus}")`);
+
+/* What groups most often leave behind: the selected and home water, the saved,
+   recent and hidden lists, fly feedback, alert rules, cached readings, the NWS
+   grid and planner caches, the saved location, the journal, everything in
+   localStorage, an armed Watch-pack debounce, and the clock pins. keepState()
+   snapshots them and returns the function that puts them back. Not a full
+   reset: a group that sets anything else (Pro access, an open form, a stubbed
+   fetch) still restores it itself. */
+const realClock = { pacificDateKey: context.pacificDateKey, currentMonth: context.currentMonth, currentHour: context.currentHour };
+function appStateSnapshot() {
+  return vm.runInContext(`({
+    homeWaterId, activeWater, savedWaterIds: [...savedWaterIds], recentWaterIds: [...recentWaterIds], hiddenWaterIds: [...hiddenWaterIds],
+    flyFeedback: { ...flyFeedback }, alertRules: JSON.parse(JSON.stringify(alertRules)), nwsGridCache: { ...nwsGridCache },
+    plannerForecasts: { ...plannerForecasts }, userLocation
+  })`, context);
+}
+function keepState() {
+  const savedStorage = new Map(storage);
+  const reports = { ...app.liveReports.byWater };
+  const bulkStatus = app.liveReports.bulkStatus;
+  const kept = appStateSnapshot();
+  return () => {
+    storage.clear();
+    for (const [key, value] of savedStorage) storage.set(key, value);
+    for (const key of Object.keys(app.liveReports.byWater)) delete app.liveReports.byWater[key];
+    Object.assign(app.liveReports.byWater, reports);
+    app.liveReports.bulkStatus = bulkStatus;
+    context.__kept = kept;
+    vm.runInContext(`
+      homeWaterId = __kept.homeWaterId; activeWater = __kept.activeWater;
+      savedWaterIds = [...__kept.savedWaterIds]; recentWaterIds = [...__kept.recentWaterIds]; hiddenWaterIds = [...__kept.hiddenWaterIds];
+      flyFeedback = { ...__kept.flyFeedback }; alertRules = JSON.parse(JSON.stringify(__kept.alertRules));
+      nwsGridCache = { ...__kept.nwsGridCache }; plannerForecasts = { ...__kept.plannerForecasts }; userLocation = __kept.userLocation;
+      logCache = null; waterProfileLogs = null;
+      clearTimeout(watchPackTimer); watchPackTimer = null; watchPackPostedKey = null;
+    `, context);
+    delete context.__kept;
+    Object.assign(context, realClock);
+  };
+}
+const launchState = JSON.stringify({ app: appStateSnapshot(), storage: [...storage.keys()].sort(), reports: Object.keys(app.liveReports.byWater).sort() });
+restoreLaunchState = keepState();
+
+/* A test whose expected text depends on what day it is must say what day it
+   is. "Closed season (ODFW)" becomes "Closed season (2026 rules)" on Jan 1,
+   2027, and the Crooked recommends one fly in January and four in June: both
+   took this suite red on a date, with the app unchanged. pinToday() pins
+   Oregon's "today" (and optionally the month and hour) for one group and
+   returns the function that puts the real clock back. A Date passed in
+   explicitly is still read for real. scripts/test-time-travel.sh runs the whole
+   suite on a list of future dates so the next such assertion fails now. */
+function pinToday(dateKey, { month = Number(dateKey.slice(5, 7)), hour = null } = {}) {
+  const real = { key: context.pacificDateKey, month: context.currentMonth, hour: context.currentHour };
+  context.pacificDateKey = (date) => (date ? real.key(date) : dateKey);
+  context.currentMonth = () => month;
+  if (hour !== null) context.currentHour = () => hour;
+  return () => {
+    context.pacificDateKey = real.key;
+    context.currentMonth = real.month;
+    context.currentHour = real.hour;
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* Tests                                                               */
@@ -1434,6 +1520,8 @@ group("ODFW regulations: the planner does not score a closed-season day");
 {
   const water = (id) => app.waters.find((item) => item.id === id);
   const whychus = water("whychus");
+  // "(ODFW)" is the label only while the bundled booklet is the one in force.
+  const unpinToday = pinToday("2026-10-30");
   const hourly = "https://api.weather.gov/gridpoints/PDT/31,77/forecast/hourly";
   const coords = app.waterCoordinates.whychus;
   app.setNwsGrid(`${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}`, hourly);
@@ -1449,11 +1537,14 @@ group("ODFW regulations: the planner does not score a closed-season day");
   assert(closedWeek.best === null && closedWeek.days.every((day) => day.regulationClosed), "an all-closed week has no best day");
   assert(/planner-day\s+\S*\s*closed/.test(context.plannerDayRow(closedWeek.days[0], null)), "a closed-season day row carries the closed class");
   app.setPlannerForecasts({});
+  unpinToday();
 }
 
 group("ODFW regulations: the block says it is a summary and links out");
 {
   const water = (id) => app.waters.find((item) => item.id === id);
+  // In the booklet's own year: from Jan 1, 2027 every block says to verify.
+  const unpinToday = pinToday("2026-11-18");
   const block = context.regulationsBlock(water("metolius"));
   assert(/2026 ODFW regulations - checked Nov 18, 2026/.test(block), "the block names the booklet year and the date checked");
   assert(/Summary only\. Regulations change and in-season rules apply - check ODFW before you fish\./.test(block), "and says it is a summary, not the law");
@@ -1467,6 +1558,7 @@ group("ODFW regulations: the block says it is a summary and links out");
   const compact = context.regulationsBlock(water("whychus"), { compact: true });
   assert(/data-regs-block="whychus"/.test(compact) && /Artificial flies and lures only/.test(compact), "the compact block shows the gear rule");
   assert(app.clickActions.some(([selector]) => selector === "[data-regs-block]"), "a tap in the block is caught before it collapses the card");
+  unpinToday();
 }
 
 group("ODFW regulations: the March 1 check for a new booklet");
@@ -1574,7 +1666,9 @@ group("ODFW regulations: the March 1 check for a new booklet");
   assert(block.includes("ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish."), "from Jan 1 every Regulations block carries the warning");
   assert(/Verify with ODFW:/.test(block) && !/take effect Jan 1/.test(block), "and treats the entry as one to verify");
   assert(/Open season \(2026 rules\)/.test(block), "the status says it is the 2026 rules");
-  assert(context.regulationSeasonStatus(water("whychus")) === "closed", "season gating still runs on the bundled rules");
+  // The date is passed: regulationSeasonStatus defaults to a real Date, which
+  // the pacificDateKey stub above does not reach, and Whychus is open May 22 - Oct 31.
+  assert(context.regulationSeasonStatus(water("whychus"), "2027-01-01") === "closed", "season gating still runs on the bundled rules");
   assert(context.fishabilitySummary(water("whychus")) === "Closed season (2026 rules)", "and its closed label names the year");
   context.pacificDateKey = (date) => (date ? realKey(date) : "2026-12-20");
   context.localStorage.setItem(app.REGS_CHECK_KEY, JSON.stringify({ year: 2026, ok: false, attemptedOn: "2026-12-19" }));
@@ -1719,10 +1813,31 @@ group("Apple Watch: a pack is posted only when it changed");
   context.toggleSavedWater("metolius");
   context.postWatchPack();
   const before = posted.length;
+  /* The debounce is driven by hand. Waiting it out for real (1.7 s) let
+     anything else due in that time run inside the wait - a 350 ms NWS-queue
+     pause left over from an earlier group re-rendered, re-armed the debounce
+     and the pack arrived after the assertion, about one run in ten. With the
+     app's timers captured there is no wait and nothing else can run. */
+  const realTimers = { set: context.setTimeout, clear: context.clearTimeout };
+  const fakeTimers = new Map();
+  context.setTimeout = (callback, delay) => {
+    const id = `fake-${fakeTimers.size + 1}-${Math.random()}`;
+    fakeTimers.set(id, { callback, delay });
+    return id;
+  };
+  context.clearTimeout = (id) => { if (!fakeTimers.delete(id)) realTimers.clear(id); };
   for (let index = 0; index < 5; index += 1) context.renderScreens("today");
   context.toggleSavedWater("hosmer");
   for (let index = 0; index < 5; index += 1) context.scheduleWatchPack();
-  await new Promise((done) => setTimeout(done, app.WATCH_PACK_DEBOUNCE_MS + 200));
+  context.setTimeout = realTimers.set;
+  context.clearTimeout = realTimers.clear;
+  const packTimers = [...fakeTimers.values()].filter((timer) => timer.callback === context.postWatchPack);
+  // Anything else the burst scheduled still has to happen, on the real clock.
+  [...fakeTimers.values()].filter((timer) => timer.callback !== context.postWatchPack).forEach((timer) => realTimers.set(timer.callback, timer.delay));
+  assert(posted.length === before && packTimers.length === 1 && packTimers[0].delay === app.WATCH_PACK_DEBOUNCE_MS,
+    `a burst of renders leaves one post pending, a debounce away (${packTimers.length} pending, ${packTimers.map((timer) => timer.delay).join("/")} ms, ${posted.length - before} posted early)`);
+  // resetWatchPack() further down clears watchPackTimer, which is a fake id: harmless.
+  packTimers.forEach((timer) => timer.callback());
   assert(posted.length === before + 1, `a burst of renders posts one pack, after the debounce (${posted.length - before})`);
   context.toggleSavedWater("hosmer");
   context.webkit = { messageHandlers: { riseWatch: { postMessage() { throw new Error("bridge gone"); } } } };
@@ -1931,6 +2046,7 @@ group("Audit round 2 (A4, A9, A10): the week planner's summary, partial access a
 {
   const water = (id) => app.waters.find((item) => item.id === id);
   const summary = context.plannerSummaryLine;
+  const unpinToday = pinToday("2026-11-20");
   assert(summary({ best: null, days: [] }) === "No forecast", "no forecast says so");
   assert(summary({ best: null, days: [{ regulationClosed: true }, { regulationClosed: true }] }) === "Closed season (ODFW) all week",
     "a week closed by the ODFW season says so, not snowed in");
@@ -1983,6 +2099,7 @@ group("Audit round 2 (A4, A9, A10): the week planner's summary, partial access a
   context.currentHour = realHour;
   context.pacificDateKey = realKey;
   app.setPlannerForecasts({});
+  unpinToday();
 }
 
 group("Audit round 2 (D2, D10, D11): a typically snowed-in or closed water is never presented as fishable");
@@ -2241,6 +2358,9 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   });
   const dirty = () => run("[...dirtyScreens]");
   const clearDirty = () => run("dirtyScreens.clear()");
+  // June: the Crooked recommends four flies. It recommends two in December and
+  // one in January, and a one-fly list has no "N of M" and no second fly.
+  const unpinToday = pinToday("2026-06-21");
   run("saveActiveWater('crooked')");
 
   // B1: deleting from the Log screen marks every screen the journal feeds.
@@ -2366,6 +2486,7 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   assert(/const originalWaterId = \(waterById\(original\.waterId\) \|\| waters\.find\(\(item\) => item\.name === original\.waterName\)\)\?\.id;/.test(html)
     && /if \(waterField && waterField !== originalWaterId\)/.test(html),
     "an edit compares the chosen water with the water the entry resolves to");
+  unpinToday();
 }
 
 group("Audit round 3 (R3): an alert turned on while its water is hidden asks, and fetches, when the water is shown");
@@ -2432,6 +2553,8 @@ group("Audit round 3 (R4): On the water, its Live Activity and the cards carry a
   // Nov 28, 9:30 AM Pacific: East Lake's road is typically gated, Tumalo
   // Creek's season closed Oct 31, the Crooked is open all year.
   const morning = new Date("2026-11-28T17:30:00Z");
+  // The label is today's label, whatever instant the window is asked about.
+  const unpinToday = pinToday("2026-11-28");
   const snowed = context.onWaterWindow(water("east-lake"), morning);
   assert(snowed.state === "closed" && snowed.text === "Typically snowed in" && snowed.closedLabel === "Typically snowed in" && snowed.start === null && snowed.end === null
     && /TripCheck/.test(snowed.range), `East Lake in late November has no countdown (${snowed.text} / ${snowed.range})`);
@@ -2468,6 +2591,7 @@ group("Audit round 3 (R4): On the water, its Live Activity and the cards carry a
   assert(/<p class="subtle">Prime window: /.test(context.fishPlanPanel(water("crooked"))), "an open water's plan still names its window");
   run(`proAccessActive = ${realPro}`);
   context.pacificDateKey = realKey;
+  unpinToday();
 }
 
 group("Audit round 3 (R5): Set alerts on a hidden water shows that card without un-hiding any water");
@@ -2576,6 +2700,17 @@ group("Audit round 3 (R8): a snap photo whose blob: URL will not load falls back
     "the error listener is delegated once from bindDelegatedEvents, on the capture phase");
   assert(!/onerror=/.test(html.slice(html.indexOf("function snapResultCard"), html.indexOf("function bugImageStyle"))), "and no per-image handler is rendered");
   run("clearSnapBug(); snapBlobUrlsUnusable = false");
+}
+
+group("The suite leaves the app as it launched (state does not leak between groups)");
+{
+  // group() has just restored the launch state; this holds the restore to it.
+  const now = JSON.stringify({ app: appStateSnapshot(), storage: [...storage.keys()].sort(), reports: Object.keys(app.liveReports.byWater).sort() });
+  assert(now === launchState, `selection, saved waters, caches, readings and localStorage keys are back to their launch values (${now === launchState ? "same" : `${launchState} => ${now}`})`);
+  assert(app.getLogs().length === 0, `the journal is empty again (${app.getLogs().length})`);
+  assert(context.pacificDateKey === realClock.pacificDateKey && context.currentMonth === realClock.currentMonth && context.currentHour === realClock.currentHour,
+    "no test left the clock pinned");
+  assert(vm.runInContext("watchPackTimer", context) === null, "and no Watch-pack debounce is left armed");
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

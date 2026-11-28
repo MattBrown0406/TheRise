@@ -12,8 +12,9 @@ import struct
 import subprocess
 import sys
 import urllib.request
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "the-rise-app.html"
@@ -33,6 +34,7 @@ SCREENSHOT_SCRIPT = ROOT / "scripts/create-app-store-screenshots.mjs"
 SCREENSHOT_MANIFEST = ROOT / "app-store-screenshots/subscription-review-manifest.json"
 APP_LOGIC_TESTS = ROOT / "scripts/test-app-logic.mjs"
 APP_DOM_TESTS = ROOT / "scripts/test-app-dom.mjs"
+TIME_TRAVEL_TESTS = ROOT / "scripts/test-time-travel.sh"
 STORE_TESTS = ROOT / "scripts/test-rise-store.sh"
 STORE_SWIFT = ROOT / "ios/TheRise/TheRise/RiseStore.swift"
 
@@ -61,6 +63,11 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def pacific_today() -> date:
+    """Today on Oregon's calendar, the one the app's regulation rules run on."""
+    return datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--online", action="store_true", help="also verify public legal URLs")
@@ -73,6 +80,12 @@ def main() -> int:
         "--skip-screenshots",
         action="store_true",
         help="skip App Store screenshot freshness checks (the generator only runs on macOS)",
+    )
+    parser.add_argument(
+        "--allow-stale-regulations",
+        action="store_true",
+        help="allow a release whose bundled ODFW regulations are for an earlier year than today's (every Regulations "
+        "block in that build tells the angler the summary is out of date); the 13-month rule still applies",
     )
     args = parser.parse_args()
 
@@ -493,12 +506,25 @@ def main() -> int:
     require(year_match is not None, "ODFW_REGULATIONS_META has no regulation year")
     require(bool(checked_dates), "ODFW_REGULATIONS_META has no checked date")
     oldest_checked = min(date.fromisoformat(value) for value in checked_dates)
-    regs_age_days = (date.today() - oldest_checked).days
+    today = pacific_today()
+    regs_age_days = (today - oldest_checked).days
     require(
         regs_age_days <= 396,
         f"ODFW regulations were last checked {oldest_checked.isoformat()} ({regs_age_days} days ago, over 13 months). "
         "Stale regulations block a release: re-verify every water in ODFW_REGULATIONS against the current ODFW booklet, "
         "update docs/odfw-regulations-<year>.md, and set the new year and checked date.",
+    )
+    # The 13-month rule alone let a build ship from Jan 1 to mid-December of the
+    # next year while regulationsStaleness() told every user, on every water,
+    # that its summary was out of date. A new booklet takes effect Jan 1.
+    regs_year = int(year_match.group(1))
+    regs_year_stale = today.year > regs_year
+    require(
+        not regs_year_stale or args.allow_stale_regulations,
+        f"regulations summary is for {regs_year}; re-verify ODFW_REGULATIONS for {today.year} "
+        f"(read every water against the {today.year} booklet, write docs/odfw-regulations-{today.year}.md, set the new "
+        "year and checked date). A build shipped now would tell every angler its regulations are out of date. "
+        "Pass --allow-stale-regulations to accept that.",
     )
     for source in re.findall(r'source: "([^"]+)"', regs_block):
         require(
@@ -1048,6 +1074,22 @@ def main() -> int:
     require(result.returncode == 0, "app behaviour tests failed")
     logic_summary = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else "no output"
 
+    # The same suite on a list of future dates and in other time zones. An
+    # assertion that only holds today, or an app rule that breaks on a date,
+    # fails the release check now instead of on the day (README, "Tests").
+    require(TIME_TRAVEL_TESTS.is_file(), "the time-travel run of the behaviour tests is missing")
+    travel_result = subprocess.run(
+        ["bash", str(TIME_TRAVEL_TESTS)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    if travel_result.returncode != 0:
+        sys.stdout.write(travel_result.stdout)
+        sys.stderr.write(travel_result.stderr)
+    require(travel_result.returncode == 0, "app behaviour tests fail on another date or in another time zone")
+    travel_summary = travel_result.stdout.strip().splitlines()[-1] if travel_result.stdout.strip() else "no output"
+
     require(APP_DOM_TESTS.is_file(), "real-DOM tests are missing")
     dom_result = subprocess.run(
         ["node", str(APP_DOM_TESTS)],
@@ -1098,6 +1140,9 @@ def main() -> int:
     print("PASS: alerts are free, local, registered natively and testable off-device")
     print("PASS: Apple Watch bridge registered, shared models Foundation-only, Watch sources present")
     print("PASS: the week planner scores forecast and season, and marks typical closures")
+    if regs_year_stale:
+        print(f"ALLOWED: the bundled ODFW regulations are for {regs_year} and it is {today.year} (--allow-stale-regulations) - "
+              "every Regulations block in this build says the summary is out of date")
     print(f"PASS: ODFW regulations cover every water, cite ODFW, and were checked within 13 months ({oldest_checked.isoformat()})")
     print("PASS: the March 1 check for new ODFW regulations is present, stored, and triggered")
     print("PASS: Snap a bug is photo-assisted, says so, and covers every bug")
@@ -1126,6 +1171,7 @@ def main() -> int:
     print("PASS: a purchase lands the buyer on what it unlocked, a relaunch does not")
     print("PASS: a fresh install is told what to set up, and a long journal pages")
     print(f"PASS: app behaviour tests ({logic_summary})")
+    print(f"PASS: app behaviour tests on other dates and in other time zones ({travel_summary})")
     print(f"PASS: real-DOM tests ({dom_summary})")
     if native_skipped:
         print(f"SKIPPED: native storage tests ({store_summary}) - not verified")

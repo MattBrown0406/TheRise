@@ -7,7 +7,8 @@
     "test": "node scripts/test-app-logic.mjs && node scripts/test-app-dom.mjs && bash scripts/test-rise-store.sh",
     "test:logic": "node scripts/test-app-logic.mjs",
     "test:dom": "node scripts/test-app-dom.mjs",
-    "test:store": "bash scripts/test-rise-store.sh"
+    "test:store": "bash scripts/test-rise-store.sh",
+    "test:dates": "bash scripts/test-time-travel.sh"
   },
   "devDependencies": {
     "puppeteer-core": "^23.11.1"

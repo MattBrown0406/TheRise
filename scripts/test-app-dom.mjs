@@ -10,6 +10,8 @@
  *
  * Run: node scripts/test-app-dom.mjs
  * Chrome is resolved at run time; override with RISE_CHROME.
+ * On another date: RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-dom.mjs
+ * (scripts/test-time-travel.sh --dom runs a list of them.)
  */
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,6 +19,10 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { pageClockScript, realNowMs, shiftNodeClock, testNow } from "./lib/test-clock.mjs";
+
+// Node and every page share one shifted clock when RISE_TEST_NOW is set.
+if (shiftNodeClock()) console.log(`Clock shifted to ${testNow} (now ${new Date().toISOString()})`);
 
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -190,11 +196,20 @@ const dailyForecastFixture = `
    to write - which is exactly why the fresh-install path was never tested. */
 const openContexts = [];
 
-async function openApp(browser, { fetchPlan, viewport, url, before } = {}) {
+/* A test whose expected text depends on the calendar says what day it is:
+   `now` gives that page its own clock, starting at that instant and running on
+   (it survives reloads, unlike a stubbed pacificDateKey). Without it a page is
+   on the suite's clock: the real one, or RISE_TEST_NOW. */
+const JUNE_MORNING = "2026-06-21T17:00:00Z"; // Jun 21, 2026, 10:00 AM PDT - full fly lists, every season open
+const NOVEMBER_2026 = "2026-11-18T18:00:00Z"; // Nov 18, 2026, 10:00 AM PST - the bundled booklet's own year
+
+async function openApp(browser, { fetchPlan, viewport, url, before, now } = {}) {
   const context = await browser.createBrowserContext();
   openContexts.push(context);
   const page = await context.newPage();
   await page.setViewport(viewport || { width: 430, height: 932 });
+  if (now) await page.evaluateOnNewDocument(pageClockScript(now, realNowMs()));
+  else if (testNow) await page.evaluateOnNewDocument(pageClockScript(testNow));
   await page.evaluateOnNewDocument(instrumentation);
   if (before) await page.evaluateOnNewDocument(before);
   if (fetchPlan) {
@@ -2880,7 +2895,8 @@ try {
   group("ODFW regulations: the block on the water card, Trip and On the water");
 
   {
-    const page = await openApp(browser);
+    // In the booklet's own year: from Jan 1, 2027 the labels read "(2026 rules)".
+    const page = await openApp(browser, { now: NOVEMBER_2026 });
     const result = await page.evaluate(() => {
       const allowed = (href) => {
         try {
@@ -2986,7 +3002,8 @@ try {
   {
     // A closed season, stubbed to today whatever today is: the water with the
     // best conditions in the app is closed, and must not be the top pick.
-    const page = await openApp(browser);
+    // The year is pinned: "(ODFW)" is the label only while the 2026 booklet is in force.
+    const page = await openApp(browser, { now: NOVEMBER_2026 });
     const result = await page.evaluate(() => {
       const today = pacificDateKey().slice(5);
       const other = today === "01-01" ? "01-02" : "01-01";
@@ -3277,7 +3294,9 @@ try {
   group("On the water: next fly, countdown timer, wake lock, location, Live Activity bridge");
 
   {
-    const page = await openApp(browser);
+    // June: the Crooked recommends four flies. In January it recommends one,
+    // and "Not working - next fly" has nowhere to go.
+    const page = await openApp(browser, { now: JUNE_MORNING });
     const result = await page.evaluate(async (open) => {
       eval(`(${open})`)();
       const shown = () => document.querySelector("#trip [data-on-water-fly]").textContent.trim();
@@ -3688,7 +3707,8 @@ try {
 
   {
     // B7: "N of M" counts up over a frozen list; a fly that worked keeps Worked.
-    const page = await openApp(browser);
+    // June again: the walk needs at least three flies.
+    const page = await openApp(browser, { now: JUNE_MORNING });
     const result = await page.evaluate(async (open) => {
       eval(`(${open})`)();
       const label = () => document.querySelector("#trip .on-water-fly .on-water-label").textContent;
