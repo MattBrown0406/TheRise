@@ -217,6 +217,13 @@ struct RiseWatchWindow: Codable, Equatable {
     /// Hours on a 24-hour Pacific clock, as primeWindowHours() returns them.
     var startHour: Int
     var endHour: Int
+
+    /// Both hours on a 24-hour clock and the start before the end. Anything
+    /// else in a pack is not a window: the hours are multiplied into seconds,
+    /// and an Int straight from JSON must never get the chance to overflow.
+    var isUsable: Bool {
+        (0...24).contains(startHour) && (0...24).contains(endHour) && startHour < endHour
+    }
 }
 
 struct RiseWatchPlannerDay: Codable, Equatable {
@@ -499,6 +506,9 @@ extension RiseWatchWater {
         let rawHatches: [String] = container.value(.hatches, or: [String]())
         let cleanHatches: [String] = rawHatches.map { RiseWatchValidation.clean($0, limit: 40) }
         let hatches: [String] = Array(cleanHatches.prefix(6))
+        // An unusable window is dropped, and reads as "no window".
+        let window: RiseWatchWindow? = container.optionalValue(.primeWindow)
+        let primeWindow: RiseWatchWindow? = window.flatMap { $0.isUsable ? $0 : nil }
         self.init(
             id: container.value(.id, or: ""),
             name: RiseWatchValidation.clean(container.value(.name, or: "")),
@@ -511,7 +521,7 @@ extension RiseWatchWater {
             usgsSite: usgsSite,
             score: container.optionalValue(.score),
             scoreSource: RiseWatchValidation.clean(container.value(.scoreSource, or: ""), limit: 80),
-            primeWindow: container.optionalValue(.primeWindow),
+            primeWindow: primeWindow,
             flow: container.value(.flow, or: RiseWatchReading.none),
             temp: container.value(.temp, or: RiseWatchReading.none),
             flies: flies,
@@ -743,7 +753,7 @@ enum RisePrimeWindow {
     }
 
     static func status(_ window: RiseWatchWindow?, now: Date) -> RisePrimeWindowStatus {
-        guard let window = window else {
+        guard let window = window, window.isUsable else {
             return RisePrimeWindowStatus(state: .unknown, text: "Prime window: first calm hour", range: "Wind is deciding the window today")
         }
         let range = "\(formatHour(window.startHour))-\(formatHour(window.endHour)) Pacific"

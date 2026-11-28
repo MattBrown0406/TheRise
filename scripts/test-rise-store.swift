@@ -311,6 +311,11 @@ assert(RisePrimeWindow.status(eveningWindow, now: iso("2026-06-22T04:30:00Z")).s
 assert(RisePrimeWindow.status(eveningWindow, now: iso("2026-06-22T03:59:30Z")).text == "Prime window ends in 1m", "the last seconds read as a minute, never zero")
 assert(RisePrimeWindow.status(RiseWatchWindow(startHour: 11, endHour: 15), now: iso("2026-12-01T18:00:00Z")).range == "11 AM-3 PM Pacific", "the range is printed on Oregon's clock")
 assert(RisePrimeWindow.status(nil, now: catchTime).state == .unknown, "a wind-decided window says so instead of counting down")
+assert(RiseWatchWindow(startHour: 0, endHour: 24).isUsable && RiseWatchWindow(startHour: 18, endHour: 21).isUsable, "hours on a 24-hour clock, start before end, are a window")
+assert(!RiseWatchWindow(startHour: -1, endHour: 5).isUsable && !RiseWatchWindow(startHour: 20, endHour: 25).isUsable, "an hour off the clock is not")
+assert(!RiseWatchWindow(startHour: 15, endHour: 11).isUsable && !RiseWatchWindow(startHour: 9, endHour: 9).isUsable, "nor is a window that ends at or before its start")
+assert(RisePrimeWindow.status(RiseWatchWindow(startHour: 15, endHour: 11), now: catchTime).state == .unknown, "an unusable window never counts down")
+assert(RisePrimeWindow.status(RiseWatchWindow(startHour: Int.max, endHour: Int.max), now: catchTime).state == .unknown, "and hours that would overflow never reach the arithmetic")
 
 group("Watch: which water am I on?")
 func packWater(_ id: String, lat: Double?, lon: Double?) -> RiseWatchWater {
@@ -470,6 +475,22 @@ let decodedPack = RiseWatchPack.decode(pageJSON.data(using: .utf8)!)
 assert(decodedPack?.waters.map { $0.id } == ["crooked", "hosmer"], "the page's pack decodes; a bad or repeated water is dropped (\(decodedPack?.waters.map { $0.id } ?? []))")
 assert(decodedPack?.waters.first?.planner?.days.last?.score == nil && decodedPack?.waters.first?.planner?.best?.score == 8.4, "a snowed-in day stays unscored")
 assert(decodedPack?.waters.last?.primeWindow == nil && decodedPack?.waters.last?.usgsSite == nil, "a lake's wind-decided window and missing gauge survive as nil")
+assert(decodedPack?.waters.first?.primeWindow == RiseWatchWindow(startHour: 11, endHour: 15), "a real prime window survives")
+func windowPack(_ window: String) -> RiseWatchPack? {
+    let head = #"{"version":1,"generatedAt":"2026-11-18T14:00:00.000Z","pacificDate":"2026-11-18","waters":[{"id":"crooked","name":"Crooked River","type":"River","primeWindow":"#
+    let json = head + window + "}]}"
+    return RiseWatchPack.decode(json.data(using: .utf8)!)
+}
+let keptWindowPack = windowPack(#"{"startHour":6,"endHour":10}"#)
+assert(keptWindowPack?.waters.first?.primeWindow == RiseWatchWindow(startHour: 6, endHour: 10), "the helper's pack decodes with its window")
+let lateWindowPack = windowPack(#"{"startHour":20,"endHour":25}"#)
+assert(lateWindowPack != nil && lateWindowPack?.waters.first?.primeWindow == nil, "a window past midnight is dropped, the water kept")
+let backwardsWindowPack = windowPack(#"{"startHour":15,"endHour":11}"#)
+assert(backwardsWindowPack != nil && backwardsWindowPack?.waters.first?.primeWindow == nil, "a window that ends before it starts is dropped")
+let hugeWindowPack = windowPack(#"{"startHour":9007199254740993,"endHour":9007199254740994}"#)
+assert(hugeWindowPack != nil && hugeWindowPack?.waters.first?.primeWindow == nil, "hours large enough to overflow are dropped, not multiplied")
+let negativeWindowPack = windowPack(#"{"startHour":-3,"endHour":4}"#)
+assert(negativeWindowPack != nil && negativeWindowPack?.waters.first?.primeWindow == nil, "a negative hour is dropped")
 assert(RiseWatchPack.decode(#"{"version":9,"generatedAt":"2026-11-18T14:00:00.000Z","waters":[]}"#.data(using: .utf8)!) == nil, "a pack from a newer, unknown version is refused")
 assert(RiseWatchPack.decode("nonsense".data(using: .utf8)!) == nil, "garbage is no pack")
 let packContext = RiseWatchTransfer.applicationContext(packJSON: pageJSON)
