@@ -489,7 +489,16 @@ struct RiseWatchWater: Codable, Equatable, Identifiable {
 extension RiseWatchWater {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Every chain is worked out here, into a typed local, so the long
+        // initializer call below is nothing but plain arguments.
         let site: String? = container.optionalValue(.usgsSite)
+        let usgsSite: String? = site.flatMap { RiseWatchValidation.isValidSiteId($0) ? $0 : nil }
+        let rawFlies: [String] = container.value(.flies, or: [String]())
+        let cleanFlies: [String] = rawFlies.map { RiseWatchValidation.clean($0, limit: 60) }.filter { !$0.isEmpty }
+        let flies: [String] = Array(cleanFlies.prefix(10))
+        let rawHatches: [String] = container.value(.hatches, or: [String]())
+        let cleanHatches: [String] = rawHatches.map { RiseWatchValidation.clean($0, limit: 40) }
+        let hatches: [String] = Array(cleanHatches.prefix(6))
         self.init(
             id: container.value(.id, or: ""),
             name: RiseWatchValidation.clean(container.value(.name, or: "")),
@@ -499,14 +508,14 @@ extension RiseWatchWater {
             topPick: container.value(.topPick, or: false),
             lat: container.optionalValue(.lat),
             lon: container.optionalValue(.lon),
-            usgsSite: site.flatMap { RiseWatchValidation.isValidSiteId($0) ? $0 : nil },
+            usgsSite: usgsSite,
             score: container.optionalValue(.score),
             scoreSource: RiseWatchValidation.clean(container.value(.scoreSource, or: ""), limit: 80),
             primeWindow: container.optionalValue(.primeWindow),
             flow: container.value(.flow, or: RiseWatchReading.none),
             temp: container.value(.temp, or: RiseWatchReading.none),
-            flies: Array(container.value(.flies, or: [String]()).map { RiseWatchValidation.clean($0, limit: 60) }.filter { !$0.isEmpty }.prefix(10)),
-            hatches: Array(container.value(.hatches, or: [String]()).map { RiseWatchValidation.clean($0, limit: 40) }.prefix(6)),
+            flies: flies,
+            hatches: hatches,
             planner: container.optionalValue(.planner),
             regulation: container.optionalValue(.regulation),
             access: container.optionalValue(.access)
