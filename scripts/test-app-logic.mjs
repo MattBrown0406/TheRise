@@ -2890,12 +2890,14 @@ group("Test quality (T5.2): Fish on! - the Undo window is 8 seconds and a second
   assert(run("fishOnUndo === null") && /data-fish-on-undo-expired disabled/.test(context.onWaterMarkup(crooked)) && !/data-fish-on-undo>/.test(context.onWaterMarkup(crooked)),
     "when the window ends Undo is gone from the model and its button stays in place, disabled");
   assert(app.getLogs().length === 1, "and the catch stays logged");
-  run("lastFishOnAt = Date.now() - 1999");
+  // A tenth of a second either side of the two seconds: the test's own
+  // milliseconds must not decide which side of the line a tap falls.
+  run("lastFishOnAt = Date.now() - 1900");
   context.fishOn("crooked", "Zebra Midge #18");
-  const after1999 = app.getLogs().length;
-  run("lastFishOnAt = Date.now() - 2001");
+  const afterEarlyTap = app.getLogs().length;
+  run("lastFishOnAt = Date.now() - 2100");
   withCapturedTimers(() => context.fishOn("crooked", "Zebra Midge #18"));
-  assert(after1999 === 1 && app.getLogs().length === 2, `1.999 s after a catch a tap is still the same tap; 2.001 s after, it is the next fish (${after1999}, then ${app.getLogs().length})`);
+  assert(afterEarlyTap === 1 && app.getLogs().length === 2, `1.9 s after a catch a tap is still the same tap; 2.1 s after, it is the next fish (${afterEarlyTap}, then ${app.getLogs().length})`);
   run("clearFishOnUndo(); lastFishOnAt = 0; lastFishOnEntry = null");
   context.closeOnWater();
   app.setLogs([]);

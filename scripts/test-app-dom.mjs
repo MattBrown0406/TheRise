@@ -15,7 +15,6 @@
  */
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -24,7 +23,6 @@ import { pageClockScript, realNowMs, shiftNodeClock, testNow } from "./lib/test-
 // Node and every page share one shifted clock when RISE_TEST_NOW is set.
 if (shiftNodeClock()) console.log(`Clock shifted to ${testNow} (now ${new Date().toISOString()})`);
 
-const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Snap-packaged Chromium runs confined: it has a private /tmp, and its home
@@ -64,11 +62,21 @@ writeFileSync(
 );
 const insetAppUrl = pathToFileURL(insetApp).href;
 
+// puppeteer-core 25 is ESM-only and needs Node 22.12 or newer. Say so, rather
+// than "not installed", to someone on an older Node with it installed.
+const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
+  console.error(`FAIL: the DOM suite needs Node 22.12 or newer (puppeteer-core 25); this is ${process.version}.`);
+  process.exit(1);
+}
 let puppeteer;
 try {
-  puppeteer = require("puppeteer-core");
-} catch {
-  console.error("FAIL: puppeteer-core is not installed. Run: npm install");
+  const loaded = await import("puppeteer-core");
+  puppeteer = loaded.default || loaded;
+} catch (error) {
+  console.error(error?.code === "ERR_MODULE_NOT_FOUND"
+    ? "FAIL: puppeteer-core is not installed. Run: npm install"
+    : `FAIL: puppeteer-core could not be loaded: ${error?.message || error}`);
   process.exit(1);
 }
 

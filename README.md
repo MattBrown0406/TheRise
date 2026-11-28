@@ -45,6 +45,11 @@ npm install   # once, for the browser driver the DOM suite uses
 npm test
 ```
 
+The browser driver is `puppeteer-core` 25, the only dependency, used by the DOM
+suite alone; it needs Node 22.12 or newer. (23.x pulled in ten audit advisories
+through its dependencies; `npm audit` is clean on 25.) The app, the behaviour
+suite and the screenshot generator need no packages at all.
+
 `npm test` is `scripts/test-all.sh`: the behaviour suite, the behaviour suite
 on other dates, the DOM suite, the launch-contract checks and the native tests,
 with one line per suite at the end. A suite that could not run on this machine
