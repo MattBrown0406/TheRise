@@ -38,12 +38,24 @@ Expected URLs after GitHub Pages is enabled:
 
 ## Tests
 
-No suite needs Xcode, a simulator, or a device. Run all three:
+No suite needs Xcode, a simulator, or a device. Run them all:
 
 ```bash
 npm install   # once, for the browser driver the DOM suite uses
 npm test
 ```
+
+The browser driver is `puppeteer-core` 25, the only dependency, used by the DOM
+suite alone; it needs Node 22.12 or newer. (23.x pulled in ten audit advisories
+through its dependencies; `npm audit` is clean on 25.) The app, the behaviour
+suite and the screenshot generator need no packages at all.
+
+`npm test` is `scripts/test-all.sh`: the behaviour suite, the behaviour suite
+on other dates, the DOM suite, the launch-contract checks and the native tests,
+with one line per suite at the end. A suite that could not run on this machine
+is on that list as `SKIPPED ... NOT verified`, and without a Swift toolchain the
+last line reads `native tests SKIPPED (no swiftc)`. A skip does not fail the
+run; it is not a pass either.
 
 App behaviour, run against a stub DOM — scoring, seasonality, data provenance,
 catch-log durability, escaping, report parsing:
@@ -72,6 +84,30 @@ fresh-install path was never tested and shipped inventing a fishing history.
 Start a test that cares about first-run state with `openApp`, never with a
 reused page.
 
+### Tests on other dates
+
+Both suites assert on text the calendar decides: "Closed season (ODFW)" becomes
+"Closed season (2026 rules)" on Jan 1, 2027, and the Crooked River recommends
+four flies in June and one in January. A test that depends on the date must say
+what day it is - `pinToday("2026-11-18")` in the behaviour suite,
+`openApp(browser, { now: NOVEMBER_2026 })` in the DOM suite - or it passes until
+the day it does not. To find the ones that forgot, either suite runs on a
+shifted clock (`scripts/lib/test-clock.mjs`; the clock is offset, not frozen):
+
+```bash
+RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-logic.mjs
+RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-dom.mjs
+TZ=Asia/Tokyo node scripts/test-app-dom.mjs
+```
+
+`scripts/test-time-travel.sh` (`npm run test:dates`) runs the behaviour suite on
+a fixed list of dates through February 2028 - season boundaries, Jan 1, the
+March 1 check, both DST changes, leap day - and in three other time zones. The
+release check runs it, so the next time bomb fails the release check now, not on
+the day. `scripts/test-time-travel.sh --dom` also runs the DOM suite on four of
+the dates and in two zones (about two minutes each); run it before a release
+and after adding any calendar rule to the app.
+
 Chrome or Chromium is found automatically; override with `RISE_CHROME`. Snap
 Chromium is confined — it has a private `/tmp` and no access to dot-directories —
 so the file under test is staged in a plain directory inside `$HOME`. Override
@@ -87,6 +123,48 @@ BackgroundTasks and WatchConnectivity halves:
 scripts/test-rise-store.sh
 ```
 
+The launch contract, checked with plain Python over `Info.plist` and
+`AppDelegate.swift`: the scene delegate the plist names is the one the code
+defines, the window is attached to the connecting scene and not to
+`UIScreen.main`, and the camera, photo-library and location purpose strings are
+present. It is not a substitute for launching the app on a simulator or a
+device; it catches the plist and the code drifting apart before that. With
+`--app-bundle` it checks a built `.app` (the resolved delegate class name and
+the bundled HTML), and with `--baseline-ref` it reads another commit without
+changing the checkout:
+
+```bash
+python3 scripts/test-native-launch.py
+python3 scripts/test-native-launch.py --app-bundle path/to/The\ Rise.app
+```
+
+### Writing a test that can fail
+
+Both suites had assertions that could not: one read `localStorage` after
+clearing it and fell back to its own fixture, several matched a comment or a
+function's own definition in the source, and `!regex.test(markup.match(...)?.[0]
+|| "")` passed on the empty string when the markup it looked for had gone.
+
+- Assert on what the app did - the markup it rendered, the entry it stored, the
+  message it posted - not on what its source says. A source regex is satisfied
+  by a comment.
+- Check the thing you are about to search exists before asserting what is not
+  in it.
+- A window or an interval is asserted by its delay and exercised by calling its
+  callback (`withCapturedTimers` in the behaviour suite). Nothing waits eight
+  seconds to see what happens after eight seconds, and nothing else can run in
+  the wait.
+- Every group in the behaviour suite starts from the state the app launched in
+  (`keepState`): selection, saved waters, caches, readings, localStorage and
+  the clock pins are put back at each `group()`. Anything else a group sets
+  (Pro access, an open form, a stubbed fetch) it restores itself.
+- In the DOM suite `page.close()` closes the page's browser context, a seeded
+  journal is checked after the reload (`seedLogs`), `openApp(browser, { logs })`
+  starts with a journal and no reload, and an uncaught error is a counted
+  failure: the run always ends with `N/M checks passed` and a non-zero exit.
+- Prove a new test by breaking the app: remove the guard, change the constant,
+  drop the `esc()`, and watch the test fail.
+
 ## App Store release checks
 
 Run the deterministic pre-build checks, including live legal-link validation:
@@ -95,8 +173,8 @@ Run the deterministic pre-build checks, including live legal-link validation:
 python3 scripts/verify-release-readiness.py --online
 ```
 
-The release checks run all three test suites. Without a Swift toolchain the
-native storage tests cannot run; the release check then fails rather than
+The release checks run every suite `npm test` runs. Without a Swift toolchain
+the native storage tests cannot run; the release check then fails rather than
 reporting them as passed. On Linux, accept that explicitly — the native suite is
 then unverified and must be run on a Mac before submission:
 
@@ -127,9 +205,36 @@ A slow, snap-confined Chromium cold-starts on every capture because each one use
 its own user data directory. Override the per-launch budget with
 `RISE_CHROME_TIMEOUT_MS` if a run times out.
 
-Captures are deterministic: the harness pins the clock to a fixed June evening,
-freezes animation, and stages the artwork beside the harness. Two runs produce
-byte-identical PNGs, so a changed screenshot always means a changed app.
+The generator writes 24 PNGs and nothing else: ten iPhone and ten iPad
+screenshots, and the Pro screen at each price on each device for the
+subscriptions' App Review screenshots (`metadata/`; App Review uses an iPad, so
+`docs/app-store-review.md` recommends the `ipad-*` pair). It removes only the
+files it is about to write. `subscription-review-manifest.json` holds the hash
+of all 24 with the hashes of the app and the generator, and the release check
+verifies every one, fails on two shots that are the same image, and fails on a
+PNG in those directories the generator did not produce.
+
+Captures are deterministic: the harness pins the clock to 9:15 AM Pacific on
+June 15, 2026 (the Lower Deschutes' 8-11 AM window is open), freezes animation,
+and stages the artwork beside the harness. Two runs on one machine produce
+byte-identical PNGs - checked on Linux, twice, and again with `TZ=Asia/Tokyo` -
+so there a changed screenshot means a changed app. Across machines they are not
+identical: text is drawn with whatever fonts the machine has, so the set that
+goes to Apple is generated on the Mac that builds the release, and its manifest
+is committed with it.
+
+The captures are of a device in use, not a fresh install. The harness seeds
+state through the app's own functions - `cacheReport()` for the readings a
+daily sync would hold (the six gauged rivers, the forecast for three saved
+lakes), `recordFlowSample()` for the week before, `setLogs()` for a six-catch
+journal dated on Oregon's clock before the pinned date - and a completed March 1
+regulations check under `riseRegsCheck.v1`. The readings are fixtures near each
+water's reference; the provenance tags, the scores and the "Your water" card
+are whatever the app makes of them. The launch sync, the regulations check and
+the sync watcher are removed from the harness's launch sequence as one block,
+and the generator stops if that block is not found: a capture must never race a
+request that cannot succeed. Each shot lands on what it is named for with the
+app's own `scrollAppTo()`.
 
 **The harness must never inject layout.** It used to paint an entire iPad layout
 on at capture time that existed nowhere in the app, so the iPad screenshots
@@ -139,8 +244,12 @@ harness may pin the clock, freeze animation, set app state and seed storage. If 
 capture looks wrong, fix the app. A release check fails on any
 `html.screenshot-ipad` layout rule.
 
+The harness stylesheet is checked rule by rule against an allow-list of
+selectors and properties in the release check: it may stop motion and size the
+scroller, and nothing else.
+
 If you cannot run the generator, the freshness check can be skipped — but the
-screenshots are then stale and must not be submitted:
+screenshots are then unverified against this build and must not be submitted:
 
 ```bash
 python3 scripts/verify-release-readiness.py --skip-screenshots
@@ -271,8 +380,10 @@ those confirmed answers are scored.
 `esc()` escapes text between tags, `attr()` escapes a value inside a quoted
 attribute, and `safeText()` sanitizes text arriving off the network where it
 enters the app. Everything the user typed and everything a remote body sent goes
-through one of them before it reaches `innerHTML`. The release checks name the
-catch-log fields specifically.
+through one of them before it reaches `innerHTML`. The release checks read the
+real journal card's template in `renderLog` and name its fields - species,
+water, fly, length, note, date and time - and the DOM suite seeds markup into
+every one of them and counts the elements it creates.
 
 ## Local reports
 
@@ -402,8 +513,17 @@ apply - check ODFW before you fish."
   way the rules change.
 - **Release check.** `verify-release-readiness.py` fails if any water lacks an
   entry, if a source is not on ODFW's or eRegulations' site, if the March 1
-  check or its storage key is missing, or if the oldest `checked` date is more
-  than 13 months old: stale regulations block a release until re-verified.
+  check or its storage key is missing, if the oldest `checked` date is more
+  than 13 months old, or if today's year in Oregon is later than the bundled
+  `year`: stale regulations block a release until re-verified. A build shipped
+  in 2027 with the 2026 summary would tell every angler, on every water, that
+  its regulations are out of date. If that build has to ship anyway (a crash
+  fix in January, before the new booklet has been read), say so explicitly -
+  the 13-month rule still applies:
+
+  ```bash
+  python3 scripts/verify-release-readiness.py --allow-stale-regulations
+  ```
 
 ## Alerts for saved waters
 
@@ -602,18 +722,35 @@ contract and the device test checklist. None of the Swift has been compiled.
 ## What Pro unlocks
 
 `proAccessActive` gates flow history, the rating breakdown, the staged fish
-plan, and the hatch ID assistant. The breakdown has a row for everything the
-paywall names - season, time of day, flow, temperature, wind and forecast - on
-rivers and lakes alike, and the wind and forecast rows state the adjustment
-`fishScore` made ("Over 18 mph: -0.25", "Cloud cover: +0.2") or that an
-unmeasured value moved nothing. The paywall copy, the App Store description,
-and the subscription product descriptions must not claim anything beyond what is
-gated. The week planner and alerts for saved waters are free, so the release
-checks fail on the word "alert" in the store description or a subscription
-description, and on any mention of alerts or the planner in `PRO_FEATURES`.
+plan, and the hatch ID assistant with Snap a bug. The breakdown has a row for
+everything the paywall names - season, time of day, flow, temperature, wind and
+forecast - on rivers and lakes alike, and the wind and forecast rows state the
+adjustment `fishScore` made ("Over 18 mph: -0.25", "Cloud cover: +0.2") or that
+an unmeasured value moved nothing. The release checks read each
+of those five panel functions for its own gate; counting gates anywhere let one
+be removed. The paywall copy, the App Store description, and the subscription
+product descriptions must not claim anything beyond what is gated. The week
+planner and alerts for saved waters are free, so the release checks fail on any
+mention of alerts or the planner in `PRO_FEATURES`.
+
+What the listing may not say is one list, `UNDELIVERED_CLAIMS` in
+`scripts/verify-release-readiness.py`, checked against the description, any
+promotional text, subtitle or keywords file beside it, and every subscription's
+name and description: alerts (free, so not a selling point), push (there is no
+server), AI, recognition (Snap a bug is photo-assisted), radar, and guide or
+fly-shop reports (only ODFW's pages are read). The Apple Watch app may be named
+only once its target is in `TheRise.xcodeproj`. Add to the list when a feature
+is cut; take from it only when the feature ships.
+
+The purpose strings in `Info.plist` and the privacy policy are held to the app
+the same way: each use of the camera, the photo library and location that the
+app has (catch photos, Snap a bug, Use Location, "Which water am I on?") must be
+named in its string, no string may say "only", and `docs/privacy.html` must
+cover Snap a bug photos, the location kept on the device and the background
+gauge read for flow alerts.
 
 The App Store Connect metadata, in-app purchase submission steps, reviewer notes,
-and rejection-response copy for version 1.0 build 5 are in
+and rejection-response copy for version 1.0 build 17 are in
 [`docs/app-store-review.md`](docs/app-store-review.md).
 
 ## RevenueCat setup

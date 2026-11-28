@@ -8,14 +8,20 @@
  * used to be impossible to check without a device.
  *
  * Run: node scripts/test-app-logic.mjs
+ * On another date: RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-logic.mjs
+ * (scripts/test-time-travel.sh runs a list of them.)
  */
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
+import { shiftNodeClock, testNow } from "./lib/test-clock.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Before the app's context is built, so the app is handed the shifted Date.
+if (shiftNodeClock()) console.log(`Clock shifted to ${testNow} (now ${new Date().toISOString()})`);
 
 let failures = 0;
 let checks = 0;
@@ -30,7 +36,16 @@ function assert(condition, label) {
   }
 }
 
+// Set once the app has launched: puts the app back the way launch left it.
+let restoreLaunchState = null;
+
+/* Every group starts from the state the app launched in. Groups used to hand
+   each other whatever they left behind - the home water changed to the Crooked
+   two thirds of the way down and stayed there, a dozen localStorage keys piled
+   up, a debounce armed in one group fired in another - so a test's result
+   depended on which tests ran before it. See keepState(). */
 function group(name) {
+  if (restoreLaunchState) restoreLaunchState();
   console.log(`\n${name}`);
 }
 
@@ -177,6 +192,77 @@ vm.runInContext(`${scriptBody}\n;globalThis.__app = {
 
 const app = context.__app;
 
+/* The app starts its launch sync and its regulations check as the script is
+   evaluated. With fetch disabled both fail within a few microtasks - but only
+   once this module yields, and it used not to until the first group that
+   awaited something, a thousand lines down. The launch sync then ran inside
+   that group, against that group's stubbed fetchNwsReport, and left a 350 ms
+   NWS-queue pause to fire in whichever later group waited long enough. */
+await new Promise((resolve) => setTimeout(resolve, 0));
+if (app.liveReports.bulkStatus) throw new Error(`the launch sync did not settle with the network disabled (bulkStatus "${app.liveReports.bulkStatus}")`);
+
+/* What groups most often leave behind: the selected and home water, the saved,
+   recent and hidden lists, fly feedback, alert rules, cached readings, the NWS
+   grid and planner caches, the saved location, the journal, everything in
+   localStorage, an armed Watch-pack debounce, and the clock pins. keepState()
+   snapshots them and returns the function that puts them back. Not a full
+   reset: a group that sets anything else (Pro access, an open form, a stubbed
+   fetch) still restores it itself. */
+const realClock = { pacificDateKey: context.pacificDateKey, currentMonth: context.currentMonth, currentHour: context.currentHour };
+function appStateSnapshot() {
+  return vm.runInContext(`({
+    homeWaterId, activeWater, savedWaterIds: [...savedWaterIds], recentWaterIds: [...recentWaterIds], hiddenWaterIds: [...hiddenWaterIds],
+    flyFeedback: { ...flyFeedback }, alertRules: JSON.parse(JSON.stringify(alertRules)), nwsGridCache: { ...nwsGridCache },
+    plannerForecasts: { ...plannerForecasts }, userLocation
+  })`, context);
+}
+function keepState() {
+  const savedStorage = new Map(storage);
+  const reports = { ...app.liveReports.byWater };
+  const bulkStatus = app.liveReports.bulkStatus;
+  const kept = appStateSnapshot();
+  return () => {
+    storage.clear();
+    for (const [key, value] of savedStorage) storage.set(key, value);
+    for (const key of Object.keys(app.liveReports.byWater)) delete app.liveReports.byWater[key];
+    Object.assign(app.liveReports.byWater, reports);
+    app.liveReports.bulkStatus = bulkStatus;
+    context.__kept = kept;
+    vm.runInContext(`
+      homeWaterId = __kept.homeWaterId; activeWater = __kept.activeWater;
+      savedWaterIds = [...__kept.savedWaterIds]; recentWaterIds = [...__kept.recentWaterIds]; hiddenWaterIds = [...__kept.hiddenWaterIds];
+      flyFeedback = { ...__kept.flyFeedback }; alertRules = JSON.parse(JSON.stringify(__kept.alertRules));
+      nwsGridCache = { ...__kept.nwsGridCache }; plannerForecasts = { ...__kept.plannerForecasts }; userLocation = __kept.userLocation;
+      logCache = null; waterProfileLogs = null;
+      clearTimeout(watchPackTimer); watchPackTimer = null; watchPackPostedKey = null;
+    `, context);
+    delete context.__kept;
+    Object.assign(context, realClock);
+  };
+}
+const launchState = JSON.stringify({ app: appStateSnapshot(), storage: [...storage.keys()].sort(), reports: Object.keys(app.liveReports.byWater).sort() });
+restoreLaunchState = keepState();
+
+/* A test whose expected text depends on what day it is must say what day it
+   is. "Closed season (ODFW)" becomes "Closed season (2026 rules)" on Jan 1,
+   2027, and the Crooked recommends one fly in January and four in June: both
+   took this suite red on a date, with the app unchanged. pinToday() pins
+   Oregon's "today" (and optionally the month and hour) for one group and
+   returns the function that puts the real clock back. A Date passed in
+   explicitly is still read for real. scripts/test-time-travel.sh runs the whole
+   suite on a list of future dates so the next such assertion fails now. */
+function pinToday(dateKey, { month = Number(dateKey.slice(5, 7)), hour = null } = {}) {
+  const real = { key: context.pacificDateKey, month: context.currentMonth, hour: context.currentHour };
+  context.pacificDateKey = (date) => (date ? real.key(date) : dateKey);
+  context.currentMonth = () => month;
+  if (hour !== null) context.currentHour = () => hour;
+  return () => {
+    context.pacificDateKey = real.key;
+    context.currentMonth = real.month;
+    context.currentHour = real.hour;
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Tests                                                               */
 /* ------------------------------------------------------------------ */
@@ -265,8 +351,15 @@ assert(csv.startsWith('"Date","Time","Water"'), "CSV export has a header row");
 assert(csv.includes('"entry 24"'), "CSV export includes the last entry");
 // The built-in demo entries are app fixtures, not migrated user data, so they
 // must never be labelled with the "(year unknown)" migration marker.
+// What the app wrote for those 25 entries, read before storage is cleared.
+// (This used to be read after the clear, found nothing, and fell back to the
+// fixture: the assertions below then described the test's own array.)
+const storedJournal = localStorage.getItem("riseLogs");
 localStorage.clear();
-app.getLogs.cache = null;
+// `app.getLogs.cache = null` was here: getLogs has no such property, so the
+// journal cache was never reset and this assertion could not have been made.
+vm.runInContext("logCache = null", context);
+assert(app.getLogs().length === 0, `with storage cleared and the cache dropped the journal reads empty (${app.getLogs().length})`);
 const demo = app.normalizeLogEntry({ loggedAt: "2026-06-21T09:40:00", date: "Jun 21, 2026" });
 assert(!demo.dateApproximate, "dated fixtures are not marked as approximate");
 assert(/2026/.test(app.formatLogDate(demo)), "dated fixtures render a full date");
@@ -278,9 +371,26 @@ assert(
   "no sample log entry ships without a full timestamp",
 );
 
-const stored = JSON.parse(localStorage.getItem("riseLogs") || JSON.stringify(many));
-assert(stored.every((entry) => !entry.photo), "no base64 photo payloads are written into localStorage");
-assert(JSON.stringify(stored).length < 12000, "25 entries stay far inside the localStorage quota");
+assert(typeof storedJournal === "string" && JSON.parse(storedJournal).length === 25, "the 25 entries were written to localStorage");
+assert(typeof storedJournal === "string" && storedJournal.length < 12000, `25 entries stay far inside the localStorage quota (${storedJournal?.length} characters)`);
+{
+  // A photo goes to the app container and the entry keeps its id: with the
+  // native store answering, what reaches localStorage holds no image data.
+  const photo = `data:image/jpeg;base64,${"A".repeat(4000)}`;
+  const sent = [];
+  context.webkit = { messageHandlers: { riseStore: { postMessage(message) {
+    sent.push(message);
+    if (message.action === "savePhoto") Promise.resolve().then(() => context.risePhotoSaveResult({ id: message.id, ok: true }));
+  } } } };
+  const kept = await context.storePhoto(photo);
+  assert(kept.photoId && kept.photo === "" && sent.some((message) => message.action === "savePhoto" && message.body === photo),
+    `a catch photo is handed to the app container and the entry keeps only its id (${kept.photoId ? "id" : "no id"}, ${kept.photo.length} characters inline)`);
+  assert(app.setLogs([{ ...many[0], ...kept }]) === true && !/data:image|AAAA/.test(localStorage.getItem("riseLogs")) && localStorage.getItem("riseLogs").includes(kept.photoId),
+    "no base64 photo payloads are written into localStorage");
+  context.webkit = undefined;
+  const inline = await context.storePhoto(photo);
+  assert(inline.photoId === "" && inline.photo === photo, "without the container (a browser) the photo stays with the entry rather than being dropped");
+}
 
 group("Pro gating (#1)");
 assert(app.PRO_FEATURES.length === 4, "the paywall lists four features");
@@ -324,10 +434,29 @@ assert(app.esc('PMD "Sparkle" Dun #16') === "PMD &quot;Sparkle&quot; Dun #16", "
 assert(app.esc("Tom & Jerry") === "Tom &amp; Jerry", "esc escapes the ampersand first, not twice");
 assert(app.esc(null) === "" && app.esc(undefined) === "", "esc renders null and undefined as empty, never as text");
 assert(app.attr("a'b") === "a&#39;b", "attr escapes the single quote a value could break out of");
-assert(!/escapeHtmlMissing/.test(html) && /function esc\(/.test(html), "the app defines an escaping helper");
-assert(/\$\{esc\(entry\.notes\)\}/.test(html), "catch-log notes are escaped at the render site");
-assert(/\$\{esc\(entry\.fly\)\}/.test(html), "catch-log fly names are escaped at the render site");
-assert(/value="\$\{attr\(editingEntry \? editingEntry\.fly \|\| "" : defaultFly\)\}"/.test(html), "the edit form escapes the fly value");
+assert(app.esc(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;" && app.attr(`<>&"'`) === "&lt;&gt;&amp;&quot;&#39;",
+  "esc and attr escape every character that can open a tag, an entity or an attribute");
+{
+  // Rendered, not read off the source: the journal card and the edit form are
+  // built by renderLog from an entry whose every text field is markup.
+  const hostile = '<img src=x onerror="window.__xss = 1">';
+  app.setLogs([{ loggedAt: "2026-06-21T18:00:00.000Z", date: "Jun 21, 2026", time: "6:00 PM", waterName: "Crooked River", waterId: "crooked",
+    fly: `PMD "Sparkle" ${hostile}`, fish: "Redband Trout", length: "14", count: "1", notes: `${hostile} good day & tight lines`, flow: "235 cfs", temp: "53 F", photoId: "", photo: "" }]);
+  vm.runInContext("logFormOpen = false; editingLogIndex = null", context);
+  context.renderLog();
+  const card = (elementFor("#log").innerHTML.match(/<div class="log-entry-list">[\s\S]*$/) || [""])[0];
+  assert(card.includes("Redband Trout") && !card.includes("<img src=x") && card.includes("&lt;img src=x onerror=&quot;window.__xss = 1&quot;&gt; good day &amp; tight lines"),
+    "catch-log notes are escaped at the render site");
+  assert(card.includes("PMD &quot;Sparkle&quot; &lt;img src=x"), "catch-log fly names are escaped at the render site");
+  vm.runInContext("editingLogIndex = 0; logFormOpen = true", context);
+  context.renderLog();
+  const form = (elementFor("#log").innerHTML.match(/<form class="log-form-panel" id="logForm"[^>]*>[\s\S]*?<\/form>/) || [""])[0];
+  const flyField = (form.match(/<input name="fly"[^>]*>/) || [""])[0];
+  assert(flyField.includes('value="PMD &quot;Sparkle&quot; &lt;img src=x onerror=&quot;window.__xss = 1&quot;&gt;"') && !form.includes("<img src=x"),
+    `the edit form escapes the fly value (${flyField.slice(0, 80)})`);
+  vm.runInContext("editingLogIndex = null; logFormOpen = false", context);
+  app.setLogs([]);
+}
 
 group("Network text is sanitised where it enters (#3 round two)");
 assert(app.safeText('<b>Sunny</b>') === "b Sunny /b", "safeText strips the characters that build markup");
@@ -393,10 +522,27 @@ assert(!/\bdemo\b/i.test(html), "the word demo appears nowhere in the shipped fi
 assert(/<title>The Rise - Central Oregon Fly Fishing<\/title>/.test(html), "the window title is a shipping title");
 
 group("Storage failures cannot wedge the app");
-assert(/function writeWaterCache\(cache\) \{\n      liveReports\.cache = cache;\n      try \{/.test(html),
-  "the water cache write is wrapped against a full quota");
-assert(/\} finally \{\n        \/\/ Without this, one thrown quota error left bulkStatus set/.test(html),
-  "a failed sync always clears bulkStatus");
+{
+  // A full quota, for real: every write throws, and the app carries on.
+  const realSetItem = localStorage.setItem;
+  const realCache = app.liveReports.cache;
+  const quota = () => { throw new Error("QuotaExceededError"); };
+  const cache = { version: 1, byWater: { crooked: { status: "ready", cachedAt: new Date().toISOString(), usgs: { flow: "240 cfs" } } }, lastSavedAt: "", localIntel: { byWater: {}, sources: [], errors: [], updatedAt: "" } };
+  localStorage.setItem = quota;
+  let threw = false;
+  try { context.writeWaterCache(cache); } catch { threw = true; }
+  assert(!threw && app.liveReports.cache === cache, "the water cache write is wrapped against a full quota: nothing throws and the session keeps its in-memory copy");
+  // A sync whose first step throws must not leave the app believing a sync is
+  // still running - every later refresh returned early for the whole session.
+  const realScrub = context.scrubLocalResources;
+  context.scrubLocalResources = async () => { throw new Error("QuotaExceededError"); };
+  let rejected = false;
+  try { await context.refreshAllWaterReports("manual"); } catch { rejected = true; }
+  assert(rejected && app.liveReports.bulkStatus === "", `a failed sync always clears bulkStatus ("${app.liveReports.bulkStatus}")`);
+  context.scrubLocalResources = realScrub;
+  localStorage.setItem = realSetItem;
+  app.liveReports.cache = realCache;
+}
 
 group("Every alias key is a real water id (#4 round three)");
 const aliasIds = Object.keys(app.waterAliasMap);
@@ -1434,6 +1580,8 @@ group("ODFW regulations: the planner does not score a closed-season day");
 {
   const water = (id) => app.waters.find((item) => item.id === id);
   const whychus = water("whychus");
+  // "(ODFW)" is the label only while the bundled booklet is the one in force.
+  const unpinToday = pinToday("2026-10-30");
   const hourly = "https://api.weather.gov/gridpoints/PDT/31,77/forecast/hourly";
   const coords = app.waterCoordinates.whychus;
   app.setNwsGrid(`${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}`, hourly);
@@ -1449,11 +1597,14 @@ group("ODFW regulations: the planner does not score a closed-season day");
   assert(closedWeek.best === null && closedWeek.days.every((day) => day.regulationClosed), "an all-closed week has no best day");
   assert(/planner-day\s+\S*\s*closed/.test(context.plannerDayRow(closedWeek.days[0], null)), "a closed-season day row carries the closed class");
   app.setPlannerForecasts({});
+  unpinToday();
 }
 
 group("ODFW regulations: the block says it is a summary and links out");
 {
   const water = (id) => app.waters.find((item) => item.id === id);
+  // In the booklet's own year: from Jan 1, 2027 every block says to verify.
+  const unpinToday = pinToday("2026-11-18");
   const block = context.regulationsBlock(water("metolius"));
   assert(/2026 ODFW regulations - checked Nov 18, 2026/.test(block), "the block names the booklet year and the date checked");
   assert(/Summary only\. Regulations change and in-season rules apply - check ODFW before you fish\./.test(block), "and says it is a summary, not the law");
@@ -1467,6 +1618,7 @@ group("ODFW regulations: the block says it is a summary and links out");
   const compact = context.regulationsBlock(water("whychus"), { compact: true });
   assert(/data-regs-block="whychus"/.test(compact) && /Artificial flies and lures only/.test(compact), "the compact block shows the gear rule");
   assert(app.clickActions.some(([selector]) => selector === "[data-regs-block]"), "a tap in the block is caught before it collapses the card");
+  unpinToday();
 }
 
 group("ODFW regulations: the March 1 check for a new booklet");
@@ -1574,7 +1726,9 @@ group("ODFW regulations: the March 1 check for a new booklet");
   assert(block.includes("ODFW has published 2027 regulations. This summary is from 2026 and may be out of date - check ODFW before you fish."), "from Jan 1 every Regulations block carries the warning");
   assert(/Verify with ODFW:/.test(block) && !/take effect Jan 1/.test(block), "and treats the entry as one to verify");
   assert(/Open season \(2026 rules\)/.test(block), "the status says it is the 2026 rules");
-  assert(context.regulationSeasonStatus(water("whychus")) === "closed", "season gating still runs on the bundled rules");
+  // The date is passed: regulationSeasonStatus defaults to a real Date, which
+  // the pacificDateKey stub above does not reach, and Whychus is open May 22 - Oct 31.
+  assert(context.regulationSeasonStatus(water("whychus"), "2027-01-01") === "closed", "season gating still runs on the bundled rules");
   assert(context.fishabilitySummary(water("whychus")) === "Closed season (2026 rules)", "and its closed label names the year");
   context.pacificDateKey = (date) => (date ? realKey(date) : "2026-12-20");
   context.localStorage.setItem(app.REGS_CHECK_KEY, JSON.stringify({ year: 2026, ok: false, attemptedOn: "2026-12-19" }));
@@ -1719,35 +1873,31 @@ group("Apple Watch: a pack is posted only when it changed");
   context.toggleSavedWater("metolius");
   context.postWatchPack();
   const before = posted.length;
-  /* The debounce is driven by hand. This used to wait WATCH_PACK_DEBOUNCE_MS
-     + 200 of real time and count the posts, and failed about one run in three:
-     the harness's launch sync (and the planner fetch after it) is still
-     settling in the background at this point, and each of its renders
-     restarts the debounce - so on a slow run the pack was posted after the
-     assertion, or the timer fired while that sync had a water "loading" and
-     rightly posted nothing. Nothing here yields, so nothing can interleave. */
-  const realSetTimeout = context.setTimeout;
-  const realClearTimeout = context.clearTimeout;
-  const pendingTimers = new Map();
-  let nextTimerId = 1;
+  /* The debounce is driven by hand. Waiting it out for real (1.7 s) let
+     anything else due in that time run inside the wait - a 350 ms NWS-queue
+     pause left over from an earlier group re-rendered, re-armed the debounce
+     and the pack arrived after the assertion, about one run in ten. With the
+     app's timers captured there is no wait and nothing else can run. */
+  const realTimers = { set: context.setTimeout, clear: context.clearTimeout };
+  const fakeTimers = new Map();
   context.setTimeout = (callback, delay) => {
-    const id = `fake-${nextTimerId += 1}`;
-    pendingTimers.set(id, { callback, delay });
+    const id = `fake-${fakeTimers.size + 1}-${Math.random()}`;
+    fakeTimers.set(id, { callback, delay });
     return id;
   };
-  context.clearTimeout = (id) => {
-    if (!pendingTimers.delete(id)) realClearTimeout(id);
-  };
+  context.clearTimeout = (id) => { if (!fakeTimers.delete(id)) realTimers.clear(id); };
   for (let index = 0; index < 5; index += 1) context.renderScreens("today");
   context.toggleSavedWater("hosmer");
   for (let index = 0; index < 5; index += 1) context.scheduleWatchPack();
-  const debounces = [...pendingTimers.values()].filter((timer) => timer.callback === context.postWatchPack);
-  context.setTimeout = realSetTimeout;
-  context.clearTimeout = realClearTimeout;
-  assert(debounces.length === 1 && debounces[0].delay === app.WATCH_PACK_DEBOUNCE_MS,
-    `a burst of renders leaves one debounce timer, WATCH_PACK_DEBOUNCE_MS out (${debounces.length} at ${debounces.map((timer) => timer.delay).join(", ")} ms)`);
-  assert(posted.length === before, "and posts nothing until it fires");
-  debounces.forEach((timer) => timer.callback());
+  context.setTimeout = realTimers.set;
+  context.clearTimeout = realTimers.clear;
+  const packTimers = [...fakeTimers.values()].filter((timer) => timer.callback === context.postWatchPack);
+  // Anything else the burst scheduled still has to happen, on the real clock.
+  [...fakeTimers.values()].filter((timer) => timer.callback !== context.postWatchPack).forEach((timer) => realTimers.set(timer.callback, timer.delay));
+  assert(posted.length === before && packTimers.length === 1 && packTimers[0].delay === app.WATCH_PACK_DEBOUNCE_MS,
+    `a burst of renders leaves one post pending, a debounce away (${packTimers.length} pending, ${packTimers.map((timer) => timer.delay).join("/")} ms, ${posted.length - before} posted early)`);
+  // resetWatchPack() further down clears watchPackTimer, which is a fake id: harmless.
+  packTimers.forEach((timer) => timer.callback());
   assert(posted.length === before + 1, `a burst of renders posts one pack, after the debounce (${posted.length - before})`);
   assert(context.postWatchPack() === false && posted.length === before + 1, "and a repaint after it posts nothing more");
   context.toggleSavedWater("hosmer");
@@ -1957,6 +2107,7 @@ group("Audit round 2 (A4, A9, A10): the week planner's summary, partial access a
 {
   const water = (id) => app.waters.find((item) => item.id === id);
   const summary = context.plannerSummaryLine;
+  const unpinToday = pinToday("2026-11-20");
   assert(summary({ best: null, days: [] }) === "No forecast", "no forecast says so");
   assert(summary({ best: null, days: [{ regulationClosed: true }, { regulationClosed: true }] }) === "Closed season (ODFW) all week",
     "a week closed by the ODFW season says so, not snowed in");
@@ -2009,6 +2160,7 @@ group("Audit round 2 (A4, A9, A10): the week planner's summary, partial access a
   context.currentHour = realHour;
   context.pacificDateKey = realKey;
   app.setPlannerForecasts({});
+  unpinToday();
 }
 
 group("Audit round 2 (D2, D10, D11): a typically snowed-in or closed water is never presented as fishable");
@@ -2046,7 +2198,10 @@ group("Audit round 2 (D2, D10, D11): a typically snowed-in or closed water is ne
   assert(context.fishabilitySummary(hosmer) === "Typically snowed in", `and is labelled (${context.fishabilitySummary(hosmer)})`);
   const card = context.waterRankCard(hosmer, 9);
   assert(/regs-flag regs-snow/.test(card) && /Typically snowed in - check ODOT TripCheck \/ USFS/.test(card), "its rank card carries the snowed-in flag");
-  assert(!/Prime window|passed for today|now, until/.test(card.match(/water-summary-row[\s\S]*?<\/div>/)?.[0] || ""), "and shows no prime window");
+  // The summary row has to be found first: `!regex.test(match?.[0] || "")`
+  // passes on an empty string when the markup it looks for has gone.
+  const summaryRow = card.match(/water-summary-row[\s\S]*?<\/div>/)?.[0] || "";
+  assert(summaryRow !== "" && !/Prime window|passed for today|now, until/.test(summaryRow), "and shows no prime window");
   const chip = context.waterChipCard("hosmer", "Saved");
   assert(/Typically snowed in/.test(chip), "a saved-water chip says it is snowed in");
   context.pacificDateKey = (date) => (date ? realKey(date) : "2026-11-18");
@@ -2075,7 +2230,8 @@ group("Audit round 2 (D2, D10, D11): a typically snowed-in or closed water is ne
   let today = elementFor("#today").innerHTML;
   const title = today.match(/<h1 class="prime-title">([\s\S]*?)<\/h1>/)?.[1] || "";
   assert(title === "Crane Prairie Reservoir: Closed season (ODFW)" || /: Closed season \(ODFW\)$/.test(title), `a closed home water's headline is the closure, not a prime window (${title})`);
-  assert(!/Best option now<\/span>[\s\S]*?Closed season/.test(today.match(/command-card primary[\s\S]*?<\/div>/)?.[0] || ""), "an open top pick's card is not labelled closed");
+  const topPickCard = today.match(/command-card primary[\s\S]*?<\/div>/)?.[0] || "";
+  assert(topPickCard !== "" && !/Best option now<\/span>[\s\S]*?Closed season/.test(topPickCard), "an open top pick's card is not labelled closed");
   context.topRecommendedWater = () => water("crane-prairie");
   context.renderToday();
   today = elementFor("#today").innerHTML;
@@ -2752,6 +2908,9 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   });
   const dirty = () => run("[...dirtyScreens]");
   const clearDirty = () => run("dirtyScreens.clear()");
+  // June: the Crooked recommends four flies. It recommends two in December and
+  // one in January, and a one-fly list has no "N of M" and no second fly.
+  const unpinToday = pinToday("2026-06-21");
   run("saveActiveWater('crooked')");
 
   // B1: deleting from the Log screen marks every screen the journal feeds.
@@ -2880,6 +3039,7 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   assert(/const originalWaterId = \(waterById\(original\.waterId\) \|\| waters\.find\(\(item\) => item\.name === original\.waterName\)\)\?\.id;/.test(html)
     && /if \(waterField && waterField !== originalWaterId\)/.test(html),
     "an edit compares the chosen water with the water the entry resolves to");
+  unpinToday();
 }
 
 group("Audit round 3 (R3): an alert turned on while its water is hidden asks, and fetches, when the water is shown");
@@ -2946,6 +3106,8 @@ group("Audit round 3 (R4): On the water, its Live Activity and the cards carry a
   // Nov 28, 9:30 AM Pacific: East Lake's road is typically gated, Tumalo
   // Creek's season closed Oct 31, the Crooked is open all year.
   const morning = new Date("2026-11-28T17:30:00Z");
+  // The label is today's label, whatever instant the window is asked about.
+  const unpinToday = pinToday("2026-11-28");
   const snowed = context.onWaterWindow(water("east-lake"), morning);
   assert(snowed.state === "closed" && snowed.text === "Typically snowed in" && snowed.closedLabel === "Typically snowed in" && snowed.start === null && snowed.end === null
     && /TripCheck/.test(snowed.range), `East Lake in late November has no countdown (${snowed.text} / ${snowed.range})`);
@@ -2982,6 +3144,7 @@ group("Audit round 3 (R4): On the water, its Live Activity and the cards carry a
   assert(/<p class="subtle">Prime window: /.test(context.fishPlanPanel(water("crooked"))), "an open water's plan still names its window");
   run(`proAccessActive = ${realPro}`);
   context.pacificDateKey = realKey;
+  unpinToday();
 }
 
 group("Audit round 3 (R5): Set alerts on a hidden water shows that card without un-hiding any water");
@@ -3090,6 +3253,280 @@ group("Audit round 3 (R8): a snap photo whose blob: URL will not load falls back
     "the error listener is delegated once from bindDelegatedEvents, on the capture phase");
   assert(!/onerror=/.test(html.slice(html.indexOf("function snapResultCard"), html.indexOf("function bugImageStyle"))), "and no per-image handler is rendered");
   run("clearSnapBug(); snapBlobUrlsUnusable = false");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test quality (round 3, batch 3). Each behaviour below could be broken */
+/* in the app with both suites green; scripts/verify-release-readiness.py */
+/* guarded several with a string that matched something else.           */
+/* ------------------------------------------------------------------ */
+
+/* Runs `action` with the app's setTimeout captured: returns what it scheduled
+   as [{ callback, delay }], with nothing left to fire on the real clock. A
+   window is asserted by its delay and exercised by calling the callback, so no
+   test waits eight seconds to find out what happens after eight seconds. */
+function withCapturedTimers(action) {
+  const real = { set: context.setTimeout, clear: context.clearTimeout };
+  const timers = [];
+  context.setTimeout = (callback, delay) => {
+    const timer = { callback, delay, id: { fake: timers.length } };
+    timers.push(timer);
+    return timer.id;
+  };
+  context.clearTimeout = (id) => {
+    const index = timers.findIndex((timer) => timer.id === id);
+    if (index >= 0) timers.splice(index, 1);
+    else real.clear(id);
+  };
+  try {
+    action();
+  } finally {
+    context.setTimeout = real.set;
+    context.clearTimeout = real.clear;
+  }
+  return timers;
+}
+
+group("Test quality (T5.2): the score moves with the season and with the time of day");
+{
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  delete app.liveReports.byWater.crooked; // no reading: only the clock differs below
+  const fits = Array.from({ length: 12 }, (unused, index) => app.seasonFitFor(crooked, index + 1));
+  const bestMonth = fits.indexOf(Math.max(...fits)) + 1;
+  const worstMonth = fits.indexOf(Math.min(...fits)) + 1;
+  const pad = (month) => String(month).padStart(2, "0");
+  // The hour is inside the month's own prime window both times, so the time
+  // term is the same and only the season term differs.
+  const scoreIn = (month, hourOffset = 0) => {
+    const unpinMonth = pinToday(`2026-${pad(month)}-15`);
+    const window = app.primeWindowHours(crooked);
+    const hour = window ? (hourOffset === 0 ? window[0] : (window[0] - 5 >= 0 ? window[0] - 5 : window[1] + 5)) : 12;
+    context.currentHour = () => hour;
+    const result = { score: Number(app.fishScore(crooked)), window, hour, timeFit: app.timeOfDayFit(crooked) };
+    unpinMonth();
+    return result;
+  };
+  const inSeason = scoreIn(bestMonth);
+  const outOfSeason = scoreIn(worstMonth);
+  const seasonTerm = (fits[bestMonth - 1] - fits[worstMonth - 1]) * 1.4;
+  assert(fits[bestMonth - 1] - fits[worstMonth - 1] >= .3 && inSeason.window && outOfSeason.window,
+    `the Crooked has a best and a worst month to compare (fit ${fits[bestMonth - 1].toFixed(2)} in month ${bestMonth}, ${fits[worstMonth - 1].toFixed(2)} in month ${worstMonth})`);
+  assert(inSeason.score > outOfSeason.score && Math.abs((inSeason.score - outOfSeason.score) - seasonTerm) < .11,
+    `the same water scores higher in season than out, by the season term (${inSeason.score} in month ${bestMonth}, ${outOfSeason.score} in month ${worstMonth}, term ${seasonTerm.toFixed(2)})`);
+  const inWindow = scoreIn(bestMonth);
+  const farOutside = scoreIn(bestMonth, 5);
+  assert(inWindow.timeFit === 1 && farOutside.timeFit === 0, `five hours outside the prime window is no time-of-day credit at all (${farOutside.hour}:00 against ${inWindow.window?.join("-")})`);
+  assert(Math.abs((inWindow.score - farOutside.score) - .8) < .11,
+    `and the same water, the same day, scores 0.8 lower then than inside the window (${inWindow.score} at ${inWindow.hour}:00, ${farOutside.score} at ${farOutside.hour}:00)`);
+}
+
+group("Test quality (T5.2): every Pro panel is locked for a free user, by name");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  app.liveReports.byWater.crooked = { status: "ready", cachedAt: new Date().toISOString(), usgs: { flow: "240 cfs", waterTemp: "53 F" }, nws: { air: "60 F", wind: "5 mph W", forecast: "Sunny" } };
+  const panels = {
+    "flow history": () => context.flowHistoryPanel(crooked),
+    "the rating breakdown": () => context.scoreBreakdownPanel(crooked),
+    "Fish this plan": () => context.fishPlanPanel(crooked),
+    "the hatch ID assistant": () => context.hatchIdAssistantPanel(),
+    "Snap a bug": () => context.snapBugPanel()
+  };
+  const realPro = run("proAccessActive");
+  for (const [name, panel] of Object.entries(panels)) {
+    run("proAccessActive = false");
+    const locked = panel();
+    run("proAccessActive = true");
+    const unlocked = panel();
+    assert(/class="pro-lock"/.test(locked) && /data-tab-jump="pro"/.test(locked) && unlocked !== "" && !/class="pro-lock"/.test(unlocked),
+      `${name} shows a free user the lock and a way to Pro, and a subscriber the panel`);
+  }
+  run("proAccessActive = false");
+  context.recordFlowSample("crooked", app.liveReports.byWater.crooked);
+  assert(!/flow-history"|240 cfs/.test(context.flowHistoryPanel(crooked)), "the locked flow history shows no reading and no chart");
+  const lockedBreakdown = context.scoreBreakdownPanel(crooked);
+  assert(!/score-breakdown-row/.test(lockedBreakdown) && !/Time of day|240 cfs/.test(lockedBreakdown),
+    "the locked rating breakdown carries none of the rows it sells");
+  run("proAccessActive = true");
+  assert((context.scoreBreakdownPanel(crooked).match(/score-breakdown-row/g) || []).length >= 4, "and the unlocked one has them");
+  run(`proAccessActive = ${realPro}`);
+}
+
+group("Test quality (T5.2): a water with no live feed says so on its card");
+{
+  const water = (id) => app.waters.find((item) => item.id === id);
+  const notice = (id) => (context.waterAccordionDetail(water(id)).match(/<div class="data-provenance-notice">([\s\S]*?)<\/div>/) || [])[1] || "";
+  assert(/^No live gauge or forecast feed is mapped to this water\. Every reading below is a seasonal reference value/.test(notice("yoran-lake")),
+    `a water with no feed carries the notice in its expanded card (${notice("yoran-lake").slice(0, 60)})`);
+  assert(/^Forecast is live for this water\. Flow and water temperature are seasonal reference values/.test(notice("hosmer")),
+    "a forecast-only water says which readings are reference");
+  assert(notice("crooked") === "" && !/data-provenance-notice/.test(context.waterAccordionDetail(water("crooked"))), "a gauged water carries no notice");
+}
+
+group("Test quality (T5.2): Fish on! - the Undo window is 8 seconds and a second tap inside 2 seconds logs nothing");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  app.setLogs([]);
+  run("saveActiveWater('crooked'); openOnWater(); lastFishOnAt = 0");
+  const timers = withCapturedTimers(() => context.fishOn("crooked", "Zebra Midge #18"));
+  assert(app.getLogs().length === 1 && run("fishOnUndo !== null"), "Fish on! logs one catch and offers Undo");
+  assert(timers.length === 1 && timers[0].delay === 8000, `Undo is withdrawn by one timer, 8 seconds out (${timers.map((timer) => timer.delay).join(", ")} ms)`);
+  assert(/<button class="on-water-btn secondary" data-fish-on-undo>Undo<\/button>/.test(context.onWaterMarkup(crooked)), "inside the window the Undo button is live");
+  // The second half of a double-tap, and a deliberate second fish.
+  context.fishOn("crooked", "Zebra Midge #18");
+  assert(app.getLogs().length === 1, `a second tap inside two seconds logs nothing (${app.getLogs().length})`);
+  timers.forEach((timer) => timer.callback());
+  assert(run("fishOnUndo === null") && /data-fish-on-undo-expired disabled/.test(context.onWaterMarkup(crooked)) && !/data-fish-on-undo>/.test(context.onWaterMarkup(crooked)),
+    "when the window ends Undo is gone from the model and its button stays in place, disabled");
+  assert(app.getLogs().length === 1, "and the catch stays logged");
+  // A tenth of a second either side of the two seconds: the test's own
+  // milliseconds must not decide which side of the line a tap falls.
+  run("lastFishOnAt = Date.now() - 1900");
+  context.fishOn("crooked", "Zebra Midge #18");
+  const afterEarlyTap = app.getLogs().length;
+  run("lastFishOnAt = Date.now() - 2100");
+  withCapturedTimers(() => context.fishOn("crooked", "Zebra Midge #18"));
+  assert(afterEarlyTap === 1 && app.getLogs().length === 2, `1.9 s after a catch a tap is still the same tap; 2.1 s after, it is the next fish (${afterEarlyTap}, then ${app.getLogs().length})`);
+  run("clearFishOnUndo(); lastFishOnAt = 0; lastFishOnEntry = null");
+  context.closeOnWater();
+  app.setLogs([]);
+}
+
+group("Test quality (T5.2): On the water ticks every 15 seconds, and only while it is on screen");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const realSetInterval = context.setInterval;
+  const realClearInterval = context.clearInterval;
+  const intervals = [];
+  const cleared = [];
+  context.setInterval = (callback, delay) => { intervals.push({ callback, delay }); return 4242; };
+  context.clearInterval = (id) => { cleared.push(id); };
+  run("saveActiveWater('crooked')");
+  activeView.id = "trip";
+  run("openOnWater()");
+  context.syncOnWaterLifecycle();
+  assert(intervals.length === 1 && intervals[0].delay === 15000 && intervals[0].callback === context.tickOnWater,
+    `opening On the water starts one countdown interval, every 15 seconds (${intervals.map((interval) => interval.delay).join(", ")} ms)`);
+  context.syncOnWaterLifecycle();
+  assert(intervals.length === 1, "asking again starts no second one");
+  activeView.id = "today";
+  context.syncOnWaterLifecycle();
+  assert(cleared.includes(4242) && run("onWaterTimer === null"), "leaving the Trip screen stops it");
+  activeView.id = "trip";
+  context.closeOnWater();
+  activeView.id = "today";
+  context.setInterval = realSetInterval;
+  context.clearInterval = realClearInterval;
+}
+
+group("Test quality (T5.2): the planner covers eight waters, reuses a forecast for six hours and drops it after a day");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const mapped = app.waters.filter((water) => app.waterCoordinates[water.id]).slice(0, 14);
+  mapped.forEach((water) => { if (!app.savedWatersNow().includes(water.id)) context.toggleSavedWater(water.id); });
+  const planned = context.plannerWaters();
+  assert(app.savedWatersNow().length >= 12 && planned.length === 8, `with ${app.savedWatersNow().length} waters saved the planner plans eight (${planned.length})`);
+  assert(planned[0].id === run("homeWaterId"), "the home water first");
+
+  const metolius = app.waters.find((water) => water.id === "metolius");
+  const coords = app.waterCoordinates.metolius;
+  const daily = "https://api.weather.gov/gridpoints/PDT/30,60/forecast";
+  app.setNwsGrid(`${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}`, `${daily}/hourly`);
+  const today = context.pacificDateKey();
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
+  const forecastAged = (hours) => app.setPlannerForecasts({ [daily]: { fetchedAt: hoursAgo(hours), days: [{ date: today, highF: 60, windMph: 6, forecast: "Cloudy" }] } });
+  const realFetch = context.fetchNwsForecast;
+  const fetched = [];
+  context.fetchNwsForecast = async (url) => {
+    fetched.push(url);
+    return { properties: { periods: [{ isDaytime: true, startTime: `${today}T06:00:00-08:00`, temperature: 58, temperatureUnit: "F", windSpeed: "5 mph", shortForecast: "Sunny" }] } };
+  };
+  forecastAged(5.9);
+  assert(context.plannerForecastFresh(metolius) === true, "a forecast fetched 5.9 hours ago is fresh");
+  await context.loadPlannerForecasts({ waterList: [metolius], render: false });
+  assert(fetched.length === 0, `and is reused, not fetched again (${fetched.length} requests)`);
+  forecastAged(6.1);
+  assert(context.plannerForecastFresh(metolius) === false, "one fetched 6.1 hours ago is not");
+  await context.loadPlannerForecasts({ waterList: [metolius], render: false });
+  assert(fetched.length === 1 && fetched[0] === daily, `and is fetched again, once (${fetched.length})`);
+  context.fetchNwsForecast = realFetch;
+
+  forecastAged(23.9);
+  assert(context.plannerForWater(metolius, today).days.length === 1, "a forecast 23.9 hours old is still shown");
+  forecastAged(24.1);
+  assert(context.plannerForWater(metolius, today).days.length === 0 && context.plannerForWater(metolius, today).best === null,
+    "one 24.1 hours old is not: no day, no best day");
+  localStorage.setItem(app.PLANNER_CACHE_KEY, JSON.stringify({
+    [daily]: { fetchedAt: hoursAgo(24.1), days: [{ date: today, highF: 60, windMph: 6, forecast: "Cloudy" }] },
+    "https://api.weather.gov/gridpoints/PDT/31,61/forecast": { fetchedAt: hoursAgo(23.9), days: [{ date: today, highF: 60, windMph: 6, forecast: "Cloudy" }] }
+  }));
+  assert(Object.keys(context.readPlannerForecasts()).join() === "https://api.weather.gov/gridpoints/PDT/31,61/forecast",
+    "and a forecast over a day old is dropped when the planner cache is read at launch");
+  app.setPlannerForecasts({});
+}
+
+group("Test quality (T5.2): \"Which water am I on?\" matches within two miles, and not at five");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const geolocation = context.navigator.geolocation;
+  let pending = null;
+  context.navigator.geolocation = { getCurrentPosition(success, failure) { pending = { success, failure }; } };
+  const metolius = app.waterCoordinates.metolius;
+  const nearest = (point) => app.waters
+    .map((water) => ({ id: water.id, miles: context.milesBetween(point, context.waterCoords(water)) }))
+    .filter((item) => item.miles !== null)
+    .sort((a, b) => a.miles - b.miles)[0];
+  // One degree of latitude is about 69 miles. A direction is chosen in which
+  // no other mapped water happens to sit near the point.
+  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const at = (miles, [north, east]) => ({ lat: metolius.lat + north * miles / 69, lon: metolius.lon + east * miles / (69 * Math.cos(metolius.lat * Math.PI / 180)) });
+  const direction = offsets.find((offset) => nearest(at(5, offset)).miles > 2.5 && nearest(at(1.5, offset)).id === "metolius");
+  assert(Boolean(direction), "there is a point five miles from the Metolius with no mapped water within 2.5 miles of it");
+  const far = at(5, direction || offsets[0]);
+  const near = at(1.5, direction || offsets[0]);
+  run("saveActiveWater('crooked'); openOnWater()");
+  context.locateOnWater();
+  pending.success({ coords: { latitude: far.lat, longitude: far.lon, accuracy: 15 } });
+  assert(run("activeWater") === "crooked" && /none is within 2 miles of you/.test(run("onWaterNotice")),
+    `a precise fix ${nearest(far).miles.toFixed(1)} miles from the nearest water moves nothing and says why (${run("onWaterNotice")})`);
+  context.locateOnWater();
+  pending.success({ coords: { latitude: near.lat, longitude: near.lon, accuracy: 15 } });
+  assert(run("activeWater") === "metolius", `a fix ${nearest(near).miles.toFixed(1)} miles from the Metolius finds it (${run("activeWater")})`);
+  assert(context.nearestWaterWithin()?.water.id === "metolius" && context.nearestWaterWithin(1) === null, "the radius is a limit: the same fix finds nothing inside one mile");
+  context.closeOnWater();
+  context.navigator.geolocation = geolocation;
+}
+
+group("Test quality (T5.2): forecast text from api.weather.gov is sanitised as it is read");
+{
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  const coords = app.waterCoordinates.crooked;
+  app.setNwsGrid(`${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}`, "https://api.weather.gov/gridpoints/PDT/50,50/forecast/hourly");
+  const realFetch = context.fetchNwsForecast;
+  const hostile = `<img src=x onerror="window.__xss = 1">Sunny & 'bright' \`now\``;
+  context.fetchNwsForecast = async () => ({ properties: { periods: [{
+    temperature: 71, windSpeed: `8 mph <b>`, windDirection: `W"`, shortForecast: hostile + "x".repeat(200), startTime: `2026-06-21T18:00:00-07:00<script>`
+  }] } });
+  const report = await context.fetchNwsReport(context.liveMetaFor(crooked));
+  context.fetchNwsForecast = realFetch;
+  const markup = /[<>&"'`]/;
+  assert(/Sunny/.test(report.forecast) && !markup.test(report.forecast) && report.forecast.length <= 80,
+    `the forecast phrase arrives with no markup characters and a bounded length (${report.forecast.slice(0, 40)}..., ${report.forecast.length} characters)`);
+  assert(!markup.test(report.wind) && !markup.test(report.observedAt) && report.air === "71 F", `and so do the wind and the period time (${report.wind} / ${report.observedAt})`);
+  const days = context.plannerDaysFromForecast({ properties: { periods: [{ isDaytime: true, startTime: "2026-06-21T06:00:00-07:00", temperature: 70, windSpeed: "5 mph", shortForecast: hostile }] } });
+  assert(days.length === 1 && !markup.test(days[0].forecast), "the week planner's daily forecast is sanitised the same way");
+}
+
+group("The suite leaves the app as it launched (state does not leak between groups)");
+{
+  // group() has just restored the launch state; this holds the restore to it.
+  const now = JSON.stringify({ app: appStateSnapshot(), storage: [...storage.keys()].sort(), reports: Object.keys(app.liveReports.byWater).sort() });
+  assert(now === launchState, `selection, saved waters, caches, readings and localStorage keys are back to their launch values (${now === launchState ? "same" : `${launchState} => ${now}`})`);
+  assert(app.getLogs().length === 0, `the journal is empty again (${app.getLogs().length})`);
+  assert(context.pacificDateKey === realClock.pacificDateKey && context.currentMonth === realClock.currentMonth && context.currentHour === realClock.currentHour,
+    "no test left the clock pinned");
+  assert(vm.runInContext("watchPackTimer", context) === null, "and no Watch-pack debounce is left armed");
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

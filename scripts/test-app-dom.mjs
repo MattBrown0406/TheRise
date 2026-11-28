@@ -10,15 +10,19 @@
  *
  * Run: node scripts/test-app-dom.mjs
  * Chrome is resolved at run time; override with RISE_CHROME.
+ * On another date: RISE_TEST_NOW=2027-01-15T20:00:00Z node scripts/test-app-dom.mjs
+ * (scripts/test-time-travel.sh --dom runs a list of them.)
  */
 
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { pageClockScript, realNowMs, shiftNodeClock, testNow } from "./lib/test-clock.mjs";
 
-const require = createRequire(import.meta.url);
+// Node and every page share one shifted clock when RISE_TEST_NOW is set.
+if (shiftNodeClock()) console.log(`Clock shifted to ${testNow} (now ${new Date().toISOString()})`);
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Snap-packaged Chromium runs confined: it has a private /tmp, and its home
@@ -58,11 +62,21 @@ writeFileSync(
 );
 const insetAppUrl = pathToFileURL(insetApp).href;
 
+// puppeteer-core 25 is ESM-only and needs Node 22.12 or newer. Say so, rather
+// than "not installed", to someone on an older Node with it installed.
+const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
+  console.error(`FAIL: the DOM suite needs Node 22.12 or newer (puppeteer-core 25); this is ${process.version}.`);
+  process.exit(1);
+}
 let puppeteer;
 try {
-  puppeteer = require("puppeteer-core");
-} catch {
-  console.error("FAIL: puppeteer-core is not installed. Run: npm install");
+  const loaded = await import("puppeteer-core");
+  puppeteer = loaded.default || loaded;
+} catch (error) {
+  console.error(error?.code === "ERR_MODULE_NOT_FOUND"
+    ? "FAIL: puppeteer-core is not installed. Run: npm install"
+    : `FAIL: puppeteer-core could not be loaded: ${error?.message || error}`);
   process.exit(1);
 }
 
@@ -87,6 +101,7 @@ const runningAsRoot = process.platform === "linux" && typeof process.getuid === 
 
 let failures = 0;
 let checks = 0;
+let currentGroup = "(before the first group)";
 
 function assert(condition, label) {
   checks += 1;
@@ -99,7 +114,20 @@ function assert(condition, label) {
 }
 
 function group(name) {
+  currentGroup = name;
   console.log(`\n${name}`);
+}
+
+/* An error nothing caught (a null.click() in a page, a navigation timeout)
+   used to end the run with a stack trace and no summary line, which reads as
+   "the suite did not run" to anything that looks for one. It is a failure of
+   the group it happened in: counted, printed, and the run still ends with
+   "N/M checks passed" and a non-zero exit. */
+function failUncaught(error) {
+  checks += 1;
+  failures += 1;
+  console.log(`  FAIL uncaught error in "${currentGroup}" - the rest of the suite did not run`);
+  console.log(String(error?.stack || error).split("\n").map((line) => `       ${line}`).join("\n"));
 }
 
 /* ------------------------------------------------------------------ */
@@ -113,6 +141,26 @@ function group(name) {
  *  - a request log, so the sync's network volume can be asserted on
  */
 const instrumentation = `
+  // seedLogs() hands the journal over here: written before any app code of the
+  // new document runs, and after the old document can no longer write.
+  try {
+    const seed = sessionStorage.getItem("__riseSeedLogs");
+    if (seed !== null) {
+      localStorage.setItem("riseLogs", seed);
+      sessionStorage.removeItem("__riseSeedLogs");
+    }
+  } catch (error) {}
+  /* For tests that hold a box to a size. A screen that has just become active
+     is 0.22 s into riseIn, and a box read mid-animation came back
+     43.9998779pt tall against a 44pt minimum. This stops animation and
+     transitions for the rest of the page's life; it sets no size or layout. */
+  window.__measureAtRest = function () {
+    if (document.querySelector("style[data-test-at-rest]")) return;
+    const still = document.createElement("style");
+    still.dataset.testAtRest = "";
+    still.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
+    document.head.appendChild(still);
+  };
   window.__listeners = [];
   const realAdd = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, handler, options) {
@@ -188,13 +236,40 @@ const dailyForecastFixture = `
    file:// pages share one localStorage origin, so tests used to inherit each
    other's journal and water cache. That made a fresh-install test impossible
    to write - which is exactly why the fresh-install path was never tested. */
-const openContexts = [];
+const openContexts = new Set();
 
-async function openApp(browser, { fetchPlan, viewport, url, before } = {}) {
+/* A test whose expected text depends on the calendar says what day it is:
+   `now` gives that page its own clock, starting at that instant and running on
+   (it survives reloads, unlike a stubbed pacificDateKey). Without it a page is
+   on the suite's clock: the real one, or RISE_TEST_NOW. */
+const JUNE_MORNING = "2026-06-21T17:00:00Z"; // Jun 21, 2026, 10:00 AM PDT - full fly lists, every season open
+const NOVEMBER_2026 = "2026-11-18T18:00:00Z"; // Nov 18, 2026, 10:00 AM PST - the bundled booklet's own year
+
+async function openApp(browser, { fetchPlan, viewport, url, before, now, logs } = {}) {
   const context = await browser.createBrowserContext();
-  openContexts.push(context);
+  openContexts.add(context);
   const page = await context.newPage();
+  /* Closing a page closes its context. Every block ends with page.close(),
+     and the ~100 contexts behind those pages used to stay open, each with its
+     own storage partition and renderer bookkeeping, until the suite ended. */
+  page.close = async () => {
+    openContexts.delete(context);
+    await context.close().catch(() => {});
+  };
   await page.setViewport(viewport || { width: 430, height: 932 });
+  // `logs`: a journal that is already there at first launch, with no reload.
+  // Once per tab, so a test that reloads sees what the app wrote, not the seed.
+  if (logs) {
+    await page.evaluateOnNewDocument((seed) => {
+      try {
+        if (sessionStorage.getItem("__riseSeeded")) return;
+        sessionStorage.setItem("__riseSeeded", "1");
+        localStorage.setItem("riseLogs", seed);
+      } catch (error) {}
+    }, JSON.stringify(logs));
+  }
+  if (now) await page.evaluateOnNewDocument(pageClockScript(now, realNowMs()));
+  else if (testNow) await page.evaluateOnNewDocument(pageClockScript(testNow));
   await page.evaluateOnNewDocument(instrumentation);
   if (before) await page.evaluateOnNewDocument(before);
   if (fetchPlan) {
@@ -209,13 +284,26 @@ async function openApp(browser, { fetchPlan, viewport, url, before } = {}) {
   return page;
 }
 
+/* Replaces the journal and reloads. The seed used to be written to
+   localStorage and the page reloaded, and under load the reloaded app sometimes
+   came up without it; the test then died on document.querySelector(...).click()
+   of a card that was not there. The seed is now handed over through
+   sessionStorage and written by the instrumentation at the start of the new
+   document, and the journal the app actually loaded is checked - once more,
+   then a clear error - before the test goes on. */
 async function seedLogs(page, entries) {
-  await page.evaluate((seed) => {
-    localStorage.setItem("riseLogs", JSON.stringify(seed));
-    window.__reload = true;
-  }, entries);
-  await page.reload({ waitUntil: "load" });
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+  let seen = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await page.evaluate((seed) => {
+      sessionStorage.setItem("__riseSeedLogs", seed);
+      localStorage.setItem("riseLogs", seed);
+    }, JSON.stringify(entries));
+    await page.reload({ waitUntil: "load" });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+    seen = await page.evaluate(() => getLogs().length);
+    if (seen === entries.length) return;
+  }
+  throw new Error(`seedLogs: seeded ${entries.length} journal entries but the app loaded ${seen} after two reloads`);
 }
 
 function sampleEntryFor(index) {
@@ -1134,6 +1222,7 @@ try {
   {
     const page = await openApp(browser);
     const result = await page.evaluate(async () => {
+      window.__measureAtRest();
       proAccessActive = true;
       renderAll();
       activateTab("today");
@@ -1543,6 +1632,8 @@ try {
     for (const width of [320, 390, 430, 768]) {
       const page = await openApp(browser, { viewport: { width, height: 900 } });
       const small = await page.evaluate(() => {
+        // Measured at rest, not part-way through riseIn (see __measureAtRest).
+        window.__measureAtRest();
         // Pro on, so the gated panels and their controls are measured too.
         proAccessActive = true;
         // Snap a bug only shows its questions, results and the log form's
@@ -1753,13 +1844,23 @@ try {
 
     const paged = await page.evaluate(() => {
       activateTab("log");
-      const start = performance.now();
-      for (let run = 0; run < 5; run += 1) renderLog();
-      const pagedMs = (performance.now() - start) / 5;
+      /* The fastest of five, not the mean. One stall while the machine was
+         busy (three browsers running at once) made the mean of five paged
+         renders 65 ms against a usual 10, and "twice as fast" failed with the
+         app unchanged. A stall can only slow a run down, so the fastest run
+         is the one nearest the real cost. */
+      const fastest = () => {
+        let best = Infinity;
+        for (let run = 0; run < 5; run += 1) {
+          const start = performance.now();
+          renderLog();
+          best = Math.min(best, performance.now() - start);
+        }
+        return best;
+      };
+      const pagedMs = fastest();
       logVisibleCount = 500;
-      const unpagedStart = performance.now();
-      for (let run = 0; run < 5; run += 1) renderLog();
-      const unpagedMs = (performance.now() - unpagedStart) / 5;
+      const unpagedMs = fastest();
       logVisibleCount = 40;
       renderLog();
       return {
@@ -2773,6 +2874,7 @@ try {
   for (const width of [320, 390]) {
     const page = await openApp(browser, { before: dailyForecastFixture, viewport: { width, height: 844 } });
     const result = await page.evaluate(async () => {
+      window.__measureAtRest();
       window.__fetchPlan = { mode: "online", body: "" };
       toggleSavedWater("crooked");
       toggleSavedWater("hosmer");
@@ -2893,7 +2995,8 @@ try {
   group("ODFW regulations: the block on the water card, Trip and On the water");
 
   {
-    const page = await openApp(browser);
+    // In the booklet's own year: from Jan 1, 2027 the labels read "(2026 rules)".
+    const page = await openApp(browser, { now: NOVEMBER_2026 });
     const result = await page.evaluate(() => {
       const allowed = (href) => {
         try {
@@ -2999,7 +3102,8 @@ try {
   {
     // A closed season, stubbed to today whatever today is: the water with the
     // best conditions in the app is closed, and must not be the top pick.
-    const page = await openApp(browser);
+    // The year is pinned: "(ODFW)" is the label only while the 2026 booklet is in force.
+    const page = await openApp(browser, { now: NOVEMBER_2026 });
     const result = await page.evaluate(() => {
       const today = pacificDateKey().slice(5);
       const other = today === "01-01" ? "01-02" : "01-01";
@@ -3290,7 +3394,9 @@ try {
   group("On the water: next fly, countdown timer, wake lock, location, Live Activity bridge");
 
   {
-    const page = await openApp(browser);
+    // June: the Crooked recommends four flies. In January it recommends one,
+    // and "Not working - next fly" has nowhere to go.
+    const page = await openApp(browser, { now: JUNE_MORNING });
     const result = await page.evaluate(async (open) => {
       eval(`(${open})`)();
       const shown = () => document.querySelector("#trip [data-on-water-fly]").textContent.trim();
@@ -3702,7 +3808,8 @@ try {
 
   {
     // B7: "N of M" counts up over a frozen list; a fly that worked keeps Worked.
-    const page = await openApp(browser);
+    // June again: the walk needs at least three flies.
+    const page = await openApp(browser, { now: JUNE_MORNING });
     const result = await page.evaluate(async (open) => {
       eval(`(${open})`)();
       const label = () => document.querySelector("#trip .on-water-fly .on-water-label").textContent;
@@ -4858,7 +4965,146 @@ try {
     await page.close();
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Test quality (round 3, batch 3). Behaviour that could be broken in
+     the app with both suites green.                                   */
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): two taps on Save while the photo is still being read write one catch");
+
+  {
+    /* The older double-tap test dispatches two submits with no photo and
+       counts entries. Removing the save guard leaves it green - and leaves the
+       count at one here too, because writeLogEntry drops a continuation whose
+       form has gone. What the guard is for is the work in between: without it
+       the second tap decodes the photo again and has the container write a
+       second copy, which is deleted a moment later if all goes well and
+       orphaned if it does not. So the container is here, answering slowly,
+       and what it was asked to do is counted. */
+    const page = await openApp(browser);
+    const saved = await page.evaluate(async () => {
+      const sent = [];
+      window.webkit = { messageHandlers: { riseStore: { postMessage(payload) {
+        sent.push(payload.action);
+        if (payload.action === "savePhoto") setTimeout(() => window.risePhotoSaveResult({ id: payload.id, ok: true }), 200);
+      } } } };
+      activateTab("log");
+      document.querySelector("[data-new-log]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const form = document.querySelector("#logForm");
+      form.querySelector("[name=fly]").value = "X-Caddis #16";
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 480;
+      canvas.getContext("2d").fillRect(0, 0, 640, 480);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "fish.png", { type: "image/png" }));
+      form.querySelector("[name=photo]").files = transfer.files;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      const afterFirstTap = { logged: getLogs().length, inFlight: logSaveInFlight, disabled: form.querySelector("button[type=submit]").disabled };
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      for (let tries = 0; tries < 100 && (logSaveInFlight || !getLogs().length); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      await new Promise((done) => setTimeout(done, 300));
+      const logs = getLogs();
+      return {
+        afterFirstTap, count: logs.length, withPhoto: logs.filter((entry) => entry.photoId).length, flies: logs.map((entry) => entry.fly),
+        photoWrites: sent.filter((action) => action === "savePhoto").length,
+        photoDeletes: sent.filter((action) => action === "deletePhoto").length,
+        message: logSaveMessage
+      };
+    });
+    assert(saved.afterFirstTap.logged === 0 && saved.afterFirstTap.inFlight === true && saved.afterFirstTap.disabled,
+      `the first tap is still reading the photo when the second one lands (logged ${saved.afterFirstTap.logged}, in flight ${saved.afterFirstTap.inFlight})`);
+    assert(saved.count === 1 && saved.withPhoto === 1, `two taps on Save write one catch, with its photo (${saved.count}: ${saved.flies.join(", ")})`);
+    assert(saved.photoWrites === 1 && saved.photoDeletes === 0 && saved.message === "",
+      `and the second tap does nothing at all: one photo written to the container, none written and thrown away (${saved.photoWrites} written, ${saved.photoDeletes} deleted, message "${saved.message}")`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): a free user who taps \"Why this rating?\" gets the lock, not the breakdown");
+
+  {
+    const page = await openApp(browser);
+    const result = await page.evaluate(async () => {
+      activateTab("today");
+      await new Promise((done) => requestAnimationFrame(done));
+      document.querySelector("#today [data-score-breakdown]").click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const panel = document.querySelector("#today .score-breakdown-panel");
+      const free = {
+        pro: proAccessActive,
+        lock: Boolean(panel?.querySelector(".pro-lock")),
+        rows: panel ? panel.querySelectorAll(".score-breakdown-row").length : -1,
+        text: panel?.textContent.replace(/\s+/g, " ").trim() || ""
+      };
+      panel?.querySelector('[data-tab-jump="pro"]')?.click();
+      await new Promise((done) => requestAnimationFrame(done));
+      const landed = activeScreenId();
+      // The same tap for a subscriber.
+      proAccessActive = true;
+      scoreBreakdownOpen = true;
+      renderEverything();
+      activateTab("today");
+      const paid = document.querySelector("#today .score-breakdown-panel");
+      return { free, landed, paidRows: paid ? paid.querySelectorAll(".score-breakdown-row").length : -1, paidLock: Boolean(paid?.querySelector(".pro-lock")) };
+    });
+    assert(result.free.pro === false && result.free.lock && result.free.rows === 0,
+      `without Pro the panel is the lock, with none of the breakdown's rows (${result.free.rows} rows: ${result.free.text.slice(0, 50)})`);
+    assert(!/Time of day|of window|cfs/.test(result.free.text), "and none of its numbers");
+    assert(result.landed === "pro", `its button goes to the Pro screen (${result.landed})`);
+    assert(result.paidRows >= 4 && !result.paidLock, `with Pro the same panel is the breakdown (${result.paidRows} rows)`);
+    await page.close();
+  }
+
+  /* ---------------------------------------------------------------- */
+  group("Test quality (T5.2): every field of a real journal card is escaped, not only the note");
+
+  {
+    // Markup in every text field of a real entry - and a legacy entry with no
+    // loggedAt, whose stored date string is printed as it stands. Each field
+    // carries an element with its own id, so one that reaches innerHTML
+    // unescaped is a node that can be counted and named.
+    const hostile = (field) => `<b id="x-${field}" onclick="window.__xss = '${field}'">${field}</b><img src=x onerror="window.__xss = '${field}'">`;
+    const page = await openApp(browser, { logs: [
+      sampleEntry({ fish: hostile("fish"), waterName: hostile("water"), fly: hostile("fly"), length: hostile("length"), time: hostile("time"), notes: hostile("notes") }),
+      sampleEntry({ loggedAt: "", date: hostile("date"), notes: "legacy entry" })
+    ] });
+    const result = await page.evaluate(async () => {
+      activateTab("log");
+      await new Promise((done) => setTimeout(done, 150));
+      const cards = [...document.querySelectorAll("#log .catch-card:not(.example-card)")];
+      const text = cards.map((card) => card.textContent).join("\n");
+      const fields = ["fish", "water", "fly", "length", "time", "notes", "date"];
+      // Everywhere else the journal is shown: Today, Waters, Trip, Bugs.
+      proAccessActive = true;
+      renderEverything();
+      for (const tab of ["today", "waters", "trip", "bugs", "log"]) activateTab(tab);
+      await new Promise((done) => setTimeout(done, 150));
+      return {
+        loaded: getLogs().length,
+        cards: cards.length,
+        parsedInCards: fields.filter((field) => cards.some((card) => card.querySelector(`#x-${field}`))),
+        shownAsText: fields.filter((field) => text.includes(`<b id="x-${field}"`)),
+        parsedAnywhere: [...document.querySelectorAll('[id^="x-"]')].map((node) => `${node.id} in #${node.closest(".view")?.id || "?"}`),
+        brokenImages: document.querySelectorAll('img[src="x"]').length,
+        xss: window.__xss || null
+      };
+    });
+    assert(result.loaded === 2 && result.cards === 2, `both seeded catches are in the journal (${result.loaded} loaded, ${result.cards} cards)`);
+    assert(result.parsedInCards.length === 0, `no field of a journal card is parsed as markup (parsed: ${result.parsedInCards.join(", ") || "none"})`);
+    assert(result.shownAsText.join() === "fish,water,fly,length,time,notes,date", `species, water, fly, length, time, note and a legacy date are all shown as the text they are (${result.shownAsText.join(", ")})`);
+    assert(result.parsedAnywhere.length === 0 && result.brokenImages === 0 && result.xss === null,
+      `and nothing typed into a catch becomes an element on any other screen (${result.parsedAnywhere.join(", ") || "none"}; ran: ${result.xss})`);
+    await page.close();
+  }
+
+} catch (error) {
+  failUncaught(error);
 } finally {
+  // Only what a block that threw left behind: page.close() closes the rest.
   for (const context of openContexts) {
     await context.close().catch(() => {});
   }

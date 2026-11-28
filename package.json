@@ -4,12 +4,17 @@
   "private": true,
   "description": "The Rise - Central Oregon fly fishing companion. The app itself is one HTML file with no build step; this manifest exists only so the test harness has a browser to drive.",
   "scripts": {
-    "test": "node scripts/test-app-logic.mjs && node scripts/test-app-dom.mjs && bash scripts/test-rise-store.sh",
+    "test": "bash scripts/test-all.sh",
     "test:logic": "node scripts/test-app-logic.mjs",
     "test:dom": "node scripts/test-app-dom.mjs",
+    "test:dates": "bash scripts/test-time-travel.sh",
+    "test:launch": "python3 scripts/test-native-launch.py",
     "test:store": "bash scripts/test-rise-store.sh"
   },
   "devDependencies": {
-    "puppeteer-core": "^23.11.1"
+    "puppeteer-core": "^25.19.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

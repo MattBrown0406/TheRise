@@ -14642,6 +14642,19 @@
       // screens and several of their panels establish their own containing
       // blocks, so offsetTop is a distance to some intermediate box and using
       // it left the target 1,371px down an 844px screen.
+      /* A screen that was just repainted is still sliding in (riseIn moves it
+         a few pixels), and a rect read mid-animation is off by however far it
+         has left to travel - the target then settles that much above where the
+         scroll put it, with its top edge clipped. Any animation carrying the
+         target is finished first, so the measurement is of where it will rest. */
+      try {
+        (document.getAnimations?.() || []).forEach((animation) => {
+          const animated = animation.effect?.target;
+          if (animated && animated.contains(target)) animation.finish();
+        });
+      } catch {
+        // Measuring mid-animation is a few pixels off, not a failure.
+      }
       const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
       /* The scroller starts at the top of the window now, so 12px below its
          top edge is behind the clock. On the simulator that put "SETUP - 0 OF

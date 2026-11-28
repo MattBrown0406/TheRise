@@ -12,8 +12,9 @@ import struct
 import subprocess
 import sys
 import urllib.request
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "the-rise-app.html"
@@ -33,7 +34,9 @@ SCREENSHOT_SCRIPT = ROOT / "scripts/create-app-store-screenshots.mjs"
 SCREENSHOT_MANIFEST = ROOT / "app-store-screenshots/subscription-review-manifest.json"
 APP_LOGIC_TESTS = ROOT / "scripts/test-app-logic.mjs"
 APP_DOM_TESTS = ROOT / "scripts/test-app-dom.mjs"
+TIME_TRAVEL_TESTS = ROOT / "scripts/test-time-travel.sh"
 STORE_TESTS = ROOT / "scripts/test-rise-store.sh"
+LAUNCH_TESTS = ROOT / "scripts/test-native-launch.py"
 STORE_SWIFT = ROOT / "ios/TheRise/TheRise/RiseStore.swift"
 
 PRIVACY_URL = "https://mattbrown0406.github.io/TheRise/privacy.html"
@@ -61,6 +64,76 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def js_function(web: str, signature: str) -> str:
+    """A top-level app function, from its signature to its closing brace.
+
+    Rules used to ask whether a string appeared anywhere in 15,000 lines, and
+    the string usually did: in the function's own definition, in a comment, in
+    an example card. A rule about what a function does reads that function.
+    Top-level functions in the app are indented four spaces, so the body ends
+    at the first closing brace at that indent.
+    """
+    start = web.find(f"    {signature}")
+    require(start >= 0, f"the app no longer has `{signature}`; a release rule reads its body")
+    end = web.find("\n    }\n", start)
+    require(end > start, f"could not find the end of `{signature}`")
+    return web[start:end + len("\n    }\n")]
+
+
+def without_comments(code: str) -> str:
+    """Code with /* */ and // comments removed, so a rule cannot be satisfied by prose."""
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)
+    return re.sub(r"(^|[\s;{}])//[^\n]*", r"\1", code)
+
+
+def without_calls(code: str, names: tuple[str, ...]) -> str:
+    """`code` with every balanced call to one of `names` removed (esc(...), attr(...))."""
+    out = []
+    index = 0
+    pattern = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\(")
+    while True:
+        match = pattern.search(code, index)
+        if not match:
+            out.append(code[index:])
+            return "".join(out)
+        out.append(code[index:match.start()])
+        depth = 1
+        cursor = match.end()
+        while cursor < len(code) and depth:
+            if code[cursor] == "(":
+                depth += 1
+            elif code[cursor] == ")":
+                depth -= 1
+            cursor += 1
+        index = cursor
+
+
+# Claims the App Store listing must not make, in one place. Each is something
+# the app does not do; a listing that says it does is a 2.3.1 rejection and,
+# worse, a promise to a paying angler. Checked against the description, any
+# promotional text, and every subscription name and description.
+#   pattern, flags, what the app actually does
+UNDELIVERED_CLAIMS = (
+    (r"\balerts?\b", re.IGNORECASE,
+     "alerts are free, local and best-effort; naming them in the listing sells a Pro buyer something everyone has"),
+    (r"\bpush\b", re.IGNORECASE, "there is no server, so nothing is pushed; alerts are local notifications"),
+    (r"\bAI\b|\bA\.I\.|artificial intelligence|machine learning", 0,
+     "nothing in the app is a model; scores are fixed weights and Snap a bug is a rule list"),
+    (r"recogni|\bidentif(?:y|ies|ied|ication) (?:bugs?|insects?|flies|hatches) (?:from|in|by) (?:a |your )?(?:photo|picture|image|camera)",
+     re.IGNORECASE, "Snap a bug is photo-assisted: the angler answers the questions, nothing recognises a photo"),
+    (r"\bradar\b", re.IGNORECASE, "there is no weather radar; the app reads NWS point forecasts"),
+    (r"\bguide(?:s'|'s)? reports?\b|\bfly[- ]shop reports?\b", re.IGNORECASE,
+     "only ODFW's public pages are read; shops and guides are links"),
+)
+# Allowed only once the Watch target is in the Xcode project (docs/watch-app.md).
+WATCH_CLAIM = r"apple watch|\bwatch app\b|watchos|\bon your wrist\b"
+
+
+def pacific_today() -> date:
+    """Today on Oregon's calendar, the one the app's regulation rules run on."""
+    return datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--online", action="store_true", help="also verify public legal URLs")
@@ -72,7 +145,14 @@ def main() -> int:
     parser.add_argument(
         "--skip-screenshots",
         action="store_true",
-        help="skip App Store screenshot freshness checks (the generator only runs on macOS)",
+        help="skip the App Store screenshot freshness checks: the screenshots are then unverified against this build "
+        "and must be regenerated (scripts/create-app-store-screenshots.mjs, macOS or Linux) before they are submitted",
+    )
+    parser.add_argument(
+        "--allow-stale-regulations",
+        action="store_true",
+        help="allow a release whose bundled ODFW regulations are for an earlier year than today's (every Regulations "
+        "block in that build tells the angler the summary is out of date); the 13-month rule still applies",
     )
     args = parser.parse_args()
 
@@ -83,16 +163,67 @@ def main() -> int:
 
     with PLIST.open("rb") as handle:
         plist = plistlib.load(handle)
+    # A purpose string has to name every use. "The camera only when you choose
+    # to add a catch photo" was true until Snap a bug opened the camera too,
+    # and "only when you ask to rank nearby waters" until "Which water am I
+    # on?" asked for a fix; a string that says "only" and is wrong is a 5.1.1
+    # rejection. Each use below is looked for in the app first, so the rule
+    # follows the features rather than a list of words.
+    #   key: (word the string must contain, [(evidence in the app, phrase the string must contain, what it is)])
     required_usage_descriptions = {
-        "NSCameraUsageDescription": "camera",
-        "NSPhotoLibraryUsageDescription": "photo",
-        "NSLocationWhenInUseUsageDescription": "location",
+        "NSCameraUsageDescription": ("camera", [
+            ('<input name="photo" type="file" accept="image/*">', "catch", "a catch photo"),
+            ('capture="environment" data-snap-photo', "snap a bug", "Snap a bug"),
+        ]),
+        "NSPhotoLibraryUsageDescription": ("library", [
+            ('<input name="photo" type="file" accept="image/*">', "catch", "a catch photo"),
+            ("Choose a bug photo from your library", "snap a bug", "Snap a bug"),
+        ]),
+        "NSLocationWhenInUseUsageDescription": ("location", [
+            ("data-use-location", "use location", "Use Location, to rank nearby waters"),
+            ("Which water am I on?", "which water am i on", '"Which water am I on?"'),
+        ]),
     }
-    for key, word in required_usage_descriptions.items():
+    for key, (word, uses) in required_usage_descriptions.items():
         value = plist.get(key)
         require(isinstance(value, str) and word in value.lower(), f"missing or invalid {key}")
+        require(
+            re.search(r"\bonly\b", value, re.IGNORECASE) is None,
+            f"{key} says \"only\"; say what the app uses it for, every use, and leave the promise out",
+        )
+        for evidence, phrase, what in uses:
+            require(evidence in web, f"the app no longer has the feature {key} is checked against ({what}); update this rule")
+            require(phrase in value.lower(), f"{key} does not mention {what}, which uses it: \"{value}\"")
 
-    require('type="file"' in web and 'accept="image/*"' in web, "catch-photo file input is missing")
+    # The privacy policy has to cover what the app does with a camera, a
+    # location and the network in the background - and may not describe the
+    # Watch app as part of a build it is not in.
+    privacy_page = re.sub(r"\s+", " ", (ROOT / "docs/privacy.html").read_text(encoding="utf-8"))
+    for evidence, phrase, what in (
+        ('capture="environment" data-snap-photo', "Snap a bug", "Snap a bug photos"),
+        ("Which water am I on?", "Which water am I on?", 'the "Which water am I on?" location fix'),
+        ("LOCATION_EXPIRY_HOURS", "saved on your device", "the location kept on the device"),
+        ('postAlertsMessage({ action: "setRules"', "while the app is closed", "the background USGS read for flow alerts"),
+    ):
+        require(evidence in web, f"the app no longer has the feature the privacy policy is checked against ({what}); update this rule")
+        require(phrase in privacy_page, f"docs/privacy.html does not cover {what}")
+    if "Apple Watch" in privacy_page and not re.search(
+        r"SDKROOT = watchos|WATCHOS_DEPLOYMENT_TARGET|product-type\.application\.watchapp", PROJECT.read_text(encoding="utf-8")
+    ):
+        require(
+            "when the Apple Watch app is installed" in privacy_page,
+            "docs/privacy.html describes the Apple Watch app as if it shipped; the Watch target is not in the project yet",
+        )
+
+    # The catch form's own input. `type="file"` anywhere used to satisfy this,
+    # and Snap a bug has two file inputs of its own.
+    render_log = js_function(web, "function renderLog() {")
+    log_form = re.search(r'<form class="log-form-panel" id="logForm"[^>]*>.*?</form>', render_log, re.DOTALL)
+    require(log_form is not None, "the catch form is missing from renderLog")
+    require(
+        '<input name="photo" type="file" accept="image/*">' in log_form.group(0),
+        "catch-photo file input is missing from the catch form",
+    )
     require("navigator.geolocation" in web, "location feature contract unexpectedly missing")
     require("const maxDimension = 1600" in web, "catch photos are not bounded before local persistence")
     require('canvas.toDataURL("image/jpeg", .82)' in web, "catch photos are not compressed")
@@ -204,25 +335,71 @@ def main() -> int:
         "data-screenshot-overflow",
     ):
         require(token in screenshot_script, f"subscription screenshot generator is missing: {token}")
+    # The harness has no network: the launch sync, the regulations check and
+    # the sync watcher come out together, and the check's record is seeded, or
+    # a capture races a failed fetch ("Couldn't check for new ODFW regulations
+    # yet - will retry" was in the iPad Trip screenshot).
+    require(
+        '"    runInitialDataSync();\\n    checkRegulationsAnnual();\\n    startDailyOpenSyncWatcher();\\n"' in screenshot_script
+        and 'localStorage.setItem("riseRegsCheck.v1"' in screenshot_script,
+        "the screenshot harness no longer disables the March 1 regulations check and seeds a completed one",
+    )
+    # Every screenshot the generator writes: ten per device and the Pro screen
+    # at each price on each device. All of them are sized here and hashed in
+    # the manifest; it used to cover four of them.
+    shot_names = sorted(set(re.findall(r'\["(\d\d-[a-z-]+)", "[a-z-]+"\]', screenshot_script)))
+    require(len(shot_names) == 10, f"expected ten App Store shots in the generator, found {len(shot_names)}")
+    device_sizes = {"iphone": (1242, 2688), "ipad": (2064, 2752)}
     expected_screenshots = {
-        ROOT / "app-store-screenshots/iphone/10-pro-upgrade.png": (1242, 2688),
-        ROOT / "app-store-screenshots/ipad/10-pro-upgrade.png": (2064, 2752),
-        ROOT / "app-store-screenshots/metadata/iphone-monthly-subscription-6.99.png": (1242, 2688),
-        ROOT / "app-store-screenshots/metadata/iphone-annual-subscription-49.99.png": (1242, 2688),
+        ROOT / f"app-store-screenshots/{device}/{name}.png": size
+        for device, size in device_sizes.items()
+        for name in shot_names
     }
+    for device, size in device_sizes.items():
+        for plan, price in (("monthly", "6.99"), ("annual", "49.99")):
+            expected_screenshots[ROOT / f"app-store-screenshots/metadata/{device}-{plan}-subscription-{price}.png"] = size
     for path, expected in expected_screenshots.items():
-        require(png_dimensions(path) == expected, f"unexpected screenshot dimensions: {path}")
-    require(SCREENSHOT_MANIFEST.is_file(), "subscription screenshot freshness manifest is missing")
+        require(path.is_file(), f"missing screenshot: {path.relative_to(ROOT).as_posix()}")
+        require(png_dimensions(path) == expected, f"unexpected screenshot dimensions: {path.relative_to(ROOT).as_posix()}")
+    for product in products:
+        require(
+            ROOT / product["reviewScreenshot"] in expected_screenshots,
+            f"the review screenshot for {product.get('productId')} is not one the generator produces",
+        )
+    require(SCREENSHOT_MANIFEST.is_file(), "screenshot freshness manifest is missing")
     manifest = json.loads(SCREENSHOT_MANIFEST.read_text(encoding="utf-8"))
+    output_hashes = manifest.get("outputs", {})
+    expected_names = {path.relative_to(ROOT).as_posix() for path in expected_screenshots}
+    require(
+        set(output_hashes) == expected_names,
+        "the screenshot manifest does not list exactly the screenshots the generator produces: "
+        f"missing {sorted(expected_names - set(output_hashes))[:4]}, unexpected {sorted(set(output_hashes) - expected_names)[:4]}",
+    )
     if args.skip_screenshots:
-        print("SKIP: screenshot freshness (rerun scripts/create-app-store-screenshots.mjs on macOS)")
+        print("SKIP: screenshot freshness - the screenshots are NOT verified against this build; regenerate them with "
+              "scripts/create-app-store-screenshots.mjs (macOS or Linux) before submitting")
     else:
-        require(manifest.get("sourceSha256") == sha256(WEB), "subscription screenshots are stale relative to the app HTML")
-        require(manifest.get("generatorSha256") == sha256(SCREENSHOT_SCRIPT), "subscription screenshots are stale relative to the generator")
-        output_hashes = manifest.get("outputs", {})
+        require(manifest.get("sourceSha256") == sha256(WEB), "the screenshots are stale relative to the app HTML")
+        require(manifest.get("generatorSha256") == sha256(SCREENSHOT_SCRIPT), "the screenshots are stale relative to the generator")
         for path in expected_screenshots:
             relative = path.relative_to(ROOT).as_posix()
-            require(output_hashes.get(relative) == sha256(path), f"stale or modified subscription screenshot: {relative}")
+            require(output_hashes.get(relative) == sha256(path), f"stale or modified screenshot: {relative}")
+        # Two shots that are the same image are one screenshot submitted twice
+        # (07 and 08 were, byte for byte). The Pro shot is the annual review
+        # screenshot by design.
+        by_hash: dict[str, list[str]] = {}
+        for relative, digest in output_hashes.items():
+            if "/metadata/" not in relative:
+                by_hash.setdefault(digest, []).append(relative)
+        duplicates = [sorted(names) for names in by_hash.values() if len(names) > 1]
+        require(not duplicates, f"App Store screenshots are identical images: {duplicates}")
+        strays = sorted(
+            path.relative_to(ROOT).as_posix()
+            for directory in ("iphone", "ipad", "metadata")
+            for path in (ROOT / "app-store-screenshots" / directory).glob("*.png")
+            if path not in expected_screenshots
+        )
+        require(not strays, f"screenshots the generator does not produce would be uploaded with the rest: {', '.join(strays)}")
 
     # --- Catch-log durability -------------------------------------------------
     # The journal is the only irreplaceable data in the app. It must not be
@@ -248,27 +425,74 @@ def main() -> int:
     scheme_swift = (ROOT / "ios/TheRise/TheRise/RisePhotoSchemeHandler.swift").read_text(encoding="utf-8")
     require("WKURLSchemeHandler" in scheme_swift, "the catch-photo scheme handler is missing")
     require("RisePhotoSchemeHandler.swift" in project, "RisePhotoSchemeHandler.swift is not in the Xcode target")
-    require("riseStore" in swift, "the native store bridge is not registered")
+    # Every script message handler: registered once on the weak proxy, removed
+    # once in deinit, and dispatched. "riseStore" anywhere in the file used to
+    # pass with the registration line deleted.
+    for handler in ("riseSubscription", "riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch"):
+        require(
+            swift.count(f'configuration.userContentController.add(messageProxy, name: "{handler}")') == 1,
+            f"the {handler} message handler is not registered exactly once on the weak proxy",
+        )
+        require(
+            swift.count(f'removeScriptMessageHandler(forName: "{handler}")') == 1,
+            f"the {handler} message handler is not removed exactly once, so the controller leaks",
+        )
+    for handler in ("riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch"):
+        require(f'message.name == "{handler}"' in swift, f"messages to {handler} are registered but never handled")
     require("RisePhotoSchemeHandler.scheme" in swift, "the catch-photo scheme handler is not registered")
     require("RiseStore.swift" in project, "RiseStore.swift is not in the Xcode target")
 
     # --- Subscription honesty -------------------------------------------------
     # Everything the paywall and the store listing claim has to exist in the app.
-    require("proAccessActive" in web, "Pro access is not referenced")
-    gate_count = len(re.findall(r"if \(!proAccessActive\)", web))
-    require(gate_count >= 4, f"Pro unlocks nothing: found {gate_count} gated surfaces, expected at least 4")
+    require("let proAccessActive = false;" in web, "Pro access does not start locked")
+    # Each gated panel is named. Counting `if (!proAccessActive)` anywhere let
+    # one panel be un-gated as long as four others were not.
+    pro_gates = {
+        "flow history": "function flowHistoryPanel(water) {",
+        "the rating breakdown": "function scoreBreakdownPanel(water) {",
+        "Fish this plan": "function fishPlanPanel(water, compact = false) {",
+        "the hatch ID assistant": "function hatchIdAssistantPanel() {",
+        "Snap a bug": "function snapBugPanel() {",
+    }
+    for feature, signature in pro_gates.items():
+        panel = without_comments(js_function(web, signature))
+        gate = re.search(r"if \(!proAccessActive\) \{\s*return `", panel)
+        require(gate is not None, f"{feature} is not gated on proAccessActive: {signature[9:-2]} has no locked return")
+        require(
+            "return `" not in panel[:gate.start()],
+            f"{feature} returns its panel before it checks proAccessActive",
+        )
+    require(
+        "if (!file || !proAccessActive) return;" in js_function(web, "async function loadSnapPhoto(file) {"),
+        "Snap a bug loads a photo without Pro",
+    )
     require(
         not re.search(r"stocking alerts|hatch alerts", web, re.IGNORECASE),
         "the app still advertises alerts it cannot send",
     )
-    require(
-        not re.search(r"\balerts?\b", description, re.IGNORECASE),
-        "the App Store description still advertises alerts",
-    )
+    # What the listing says. The description and any other listing text, and
+    # every subscription's names and description, against UNDELIVERED_CLAIMS.
+    listing_texts = {"the App Store description": description}
+    for extra in ("promotional-text.txt", "subtitle.txt", "keywords.txt", "whats-new.txt", "release-notes.txt"):
+        if (METADATA_DIR / extra).is_file():
+            listing_texts[f"app-store-metadata/en-US/{extra}"] = (METADATA_DIR / extra).read_text(encoding="utf-8")
+    group_name = subscription_metadata.get("subscriptionGroupLocalization", {}).get("name", "")
+    listing_texts["the subscription group name"] = group_name
     for product in products:
+        for field in ("displayName", "description"):
+            listing_texts[f"the {field} of {product.get('productId')}"] = product.get(field, "")
+    watch_target_in_project = re.search(
+        r"SDKROOT = watchos|WATCHOS_DEPLOYMENT_TARGET|product-type\.application\.watchapp", project
+    ) is not None
+    for label, text in listing_texts.items():
+        for pattern, flags, why in UNDELIVERED_CLAIMS:
+            found = re.search(pattern, text, flags)
+            require(found is None, f"{label} claims \"{found.group(0) if found else ''}\": {why}")
+        watch_claim = re.search(WATCH_CLAIM, text, re.IGNORECASE)
         require(
-            not re.search(r"\balerts?\b", product["description"], re.IGNORECASE),
-            f"subscription description still advertises alerts: {product.get('productId')}",
+            watch_claim is None or watch_target_in_project,
+            f"{label} mentions \"{watch_claim.group(0) if watch_claim else ''}\" but the Watch target is not in "
+            "TheRise.xcodeproj; the listing may name the Watch app only once it ships (docs/watch-app.md)",
         )
 
     # --- Alerts are free, local, and only what the app can deliver -------------
@@ -385,9 +609,18 @@ def main() -> int:
         watch_plist.get("WKCompanionAppBundleIdentifier") == "com.mattbrown.therise",
         "the Watch app does not name the iPhone app as its companion",
     )
+    watch_location_purpose = str(watch_plist.get("NSLocationWhenInUseUsageDescription", ""))
     require(
-        "location" in str(watch_plist.get("NSLocationWhenInUseUsageDescription", "")).lower(),
-        "the Watch app asks for location without a usage description",
+        "location" in watch_location_purpose.lower() and "which water am i on" in watch_location_purpose.lower(),
+        "the Watch app asks for location without a usage description that names \"Which water am I on?\"",
+    )
+    # The Watch string does say "only", and may while it is true: one caller.
+    watch_model_swift = (watch_dir / "RiseWatchModel.swift").read_text(encoding="utf-8")
+    watch_sources = "".join(path.read_text(encoding="utf-8") for path in sorted(watch_dir.glob("*.swift")))
+    require(
+        re.search(r"\bonly\b", watch_location_purpose, re.IGNORECASE) is None
+        or (watch_sources.count("locator.currentLocation()") == 1 and "func locate() async {" in watch_model_swift),
+        "the Watch app's location purpose string says \"only\" but location is now read in more than one place",
     )
     require((ROOT / "docs/watch-app.md").is_file(), "docs/watch-app.md, the Xcode steps for the Watch target, is missing")
     require(
@@ -447,13 +680,34 @@ def main() -> int:
     # --- Data honesty ---------------------------------------------------------
     require("demo cache" not in web, "fabricated cache timestamps are still shown as live data")
     require("function valueProvenance(" in web, "displayed readings do not report their origin")
-    require("function waterDataNotice(" in web, "waters without a live feed are not labelled")
+    js_function(web, "function waterDataNotice(water) {")
+    water_detail = without_comments(js_function(web, "function waterAccordionDetail(water) {"))
+    require(
+        "const notice = waterDataNotice(water);" in water_detail
+        and '${notice ? `<div class="data-provenance-notice">${notice}</div>` : ""}' in water_detail,
+        "waters without a live feed are not labelled: the water card no longer renders waterDataNotice",
+    )
 
     # --- Recommendation inputs ------------------------------------------------
+    # Read in fishScore itself. "flowScoreAdjustment(water)" anywhere matched
+    # the function's own definition, and the season and time-of-day terms could
+    # be deleted from the score with every rule here still passing.
     require("function parseSeasonMonths(" in web, "hatch seasons are still decorative text")
-    require("hatchSeasonFit(" in web, "the score ignores what is in season")
-    require("flowScoreAdjustment(water)" in web, "the score still ignores flow")
-    require("function currentHour(" in web, "the score still ignores the time of day")
+    fish_score = without_comments(js_function(web, "function fishScore(water) {"))
+    for term, message in (
+        (r"score \+= \(seasonFitFor\(water\) - \.5\) \* [\d.]+;", "the score ignores what is in season"),
+        (r"score \+= \(timeOfDayFit\(water\) - \.5\) \* [\d.]+;", "the score ignores the time of day"),
+        (r"score \+= flowScoreAdjustment\(water\);", "the score ignores flow"),
+    ):
+        require(re.search(term, fish_score) is not None, f"{message}: fishScore has no such term")
+    require(
+        "hatchSeasonFit(hatch, month)" in without_comments(js_function(web, "function seasonFitFor(water, month = currentMonth()) {")),
+        "seasonFitFor no longer reads each hatch's season for the month",
+    )
+    require(
+        "const hour = currentHour();" in without_comments(js_function(web, "function timeOfDayFit(water) {")),
+        "timeOfDayFit no longer reads the hour on Oregon's clock",
+    )
 
     # --- Single source of truth for coordinates -------------------------------
     live_sources_block = web[web.index("const liveSources = {"):web.index("const waterCoordinates = {")]
@@ -493,12 +747,25 @@ def main() -> int:
     require(year_match is not None, "ODFW_REGULATIONS_META has no regulation year")
     require(bool(checked_dates), "ODFW_REGULATIONS_META has no checked date")
     oldest_checked = min(date.fromisoformat(value) for value in checked_dates)
-    regs_age_days = (date.today() - oldest_checked).days
+    today = pacific_today()
+    regs_age_days = (today - oldest_checked).days
     require(
         regs_age_days <= 396,
         f"ODFW regulations were last checked {oldest_checked.isoformat()} ({regs_age_days} days ago, over 13 months). "
         "Stale regulations block a release: re-verify every water in ODFW_REGULATIONS against the current ODFW booklet, "
         "update docs/odfw-regulations-<year>.md, and set the new year and checked date.",
+    )
+    # The 13-month rule alone let a build ship from Jan 1 to mid-December of the
+    # next year while regulationsStaleness() told every user, on every water,
+    # that its summary was out of date. A new booklet takes effect Jan 1.
+    regs_year = int(year_match.group(1))
+    regs_year_stale = today.year > regs_year
+    require(
+        not regs_year_stale or args.allow_stale_regulations,
+        f"regulations summary is for {regs_year}; re-verify ODFW_REGULATIONS for {today.year} "
+        f"(read every water against the {today.year} booklet, write docs/odfw-regulations-{today.year}.md, set the new "
+        "year and checked date). A build shipped now would tell every angler its regulations are out of date. "
+        "Pass --allow-stale-regulations to accept that.",
     )
     for source in re.findall(r'source: "([^"]+)"', regs_block):
         require(
@@ -534,12 +801,38 @@ def main() -> int:
     # swallowed a note, and script in a note ran inside the WebView.
     require("function esc(value)" in web, "the HTML escaping helper is missing")
     require("function safeText(value" in web, "the network-text sanitiser is missing")
-    for field in ("entry.notes", "entry.fly", "entry.fish", "entry.waterName"):
+    # The real journal card: the template renderLog maps the angler's entries
+    # through. `esc(entry.notes)` anywhere in the file was satisfied by the
+    # example cards and the regulations block with the real card unescaped.
+    card_start = render_log.find("logs.slice(0, logVisibleCount).map((entry, index) => `")
+    require(card_start >= 0, "could not find the journal card template in renderLog")
+    card_end = render_log.find('`).join("")', card_start)
+    require(card_end > card_start, "could not find the end of the journal card template")
+    journal_card = render_log[card_start:card_end]
+    for field, escaped in (
+        ("fish", r"esc\(entry\.fish\b[^)]*\)"),
+        ("waterName", r"esc\(entry\.waterName\)"),
+        ("fly", r"esc\(entry\.fly\)"),
+        ("length", r"esc\(entry\.length\)"),
+        ("notes", r"esc\(entry\.notes\)"),
+        ("date", r"esc\(formatLogDate\(entry\)\)"),
+        ("time", r"esc\(entry\.time\b[^)]*\)"),
+    ):
         require(
-            f"esc({field})" in web,
-            f"catch-log field {field} is interpolated into innerHTML without escaping",
+            re.search(escaped, journal_card) is not None,
+            f"the journal card does not escape the catch's {field} before it reaches innerHTML",
         )
-    require("forecast: safeText(" in web, "the NWS forecast string reaches the app unsanitised")
+    # And nothing the angler typed is written out beside the escaped copy.
+    raw_card = without_calls(journal_card, ("esc", "attr"))
+    raw_output = re.search(r"\$\{\s*(?:entry\.\w+|formatLogDate\(entry\))\s*(?:\|\|[^}?]*)?\}", raw_card)
+    require(
+        raw_output is None,
+        f"the journal card writes {raw_output.group(0) if raw_output else ''} into innerHTML without esc() or attr()",
+    )
+    require(
+        re.search(r"forecast: safeText\(period\?\.shortForecast, \d+\)", web) is not None,
+        "the NWS forecast string reaches the app unsanitised",
+    )
 
     # --- Third-party reports --------------------------------------------------
     # Reselling a fly shop's read inside a paid subscription is their terms of
@@ -556,9 +849,29 @@ def main() -> int:
         "extraction no longer refuses unreadable sources",
     )
     allowed_hosts_block = SWIFT.read_text(encoding="utf-8")
+    # The guard expression, to its `else`. `allowedFetchHosts` anywhere passed
+    # with `|| true` appended to the test, and with a host added to the list.
+    hosts_literal = re.search(r"private static let allowedFetchHosts: Set<String> = \[(.*?)\]", allowed_hosts_block, re.DOTALL)
+    require(hosts_literal is not None, "the native fetch bridge has no host allowlist")
+    allowed_fetch_hosts = set(re.findall(r'"([^"]+)"', hosts_literal.group(1)))
     require(
-        "allowedFetchHosts" in allowed_hosts_block,
-        "the native fetch bridge has no host allowlist",
+        allowed_fetch_hosts == {"waterservices.usgs.gov", "api.weather.gov", "myodfw.com", "www.myodfw.com"},
+        f"the native fetch allowlist changed ({sorted(allowed_fetch_hosts)}); a new host is a new data source and needs "
+        "the privacy policy, the README and this rule updated with it",
+    )
+    require(
+        re.search(
+            r"let url = URL\(string: urlString\),\s*RiseWatchValidation\.isAllowedFetchURL\(url, hosts: Self\.allowedFetchHosts\) else \{",
+            allowed_hosts_block,
+        ) is not None,
+        "the native fetch bridge does not refuse a URL off its allowlist (the guard must end at isAllowedFetchURL(...) else)",
+    )
+    require(
+        re.search(
+            r"let allowed = RiseWatchValidation\.isAllowedFetchURL\(request\.url, hosts: allowedHosts\)\n\s*completionHandler\(allowed \? request : nil\)",
+            allowed_hosts_block,
+        ) is not None,
+        "the redirect guard does not refuse a redirect off the allowlist",
     )
     watch_models_swift = (ROOT / "ios/TheRise/TheRise/RiseWatchModels.swift").read_text(encoding="utf-8")
     watch_fetch_swift = (ROOT / "ios/TheRiseWatch/TheRiseWatch Watch App/RiseWatchLiveFetch.swift").read_text(encoding="utf-8")
@@ -576,6 +889,16 @@ def main() -> int:
     require(
         "url.port == nil || url.port == 443" in watch_models_swift and "url.user == nil" in watch_models_swift,
         "the native fetch rule no longer refuses another port or credentials in the URL",
+    )
+    fetch_rule = re.search(r"static func isAllowedFetchURL\(_ url: URL\?, hosts: Set<String>\) -> Bool \{.*?\n    \}\n", watch_models_swift, re.DOTALL)
+    require(fetch_rule is not None, "RiseWatchValidation.isAllowedFetchURL is missing")
+    require(
+        re.search(
+            r'guard let url = url,\s*url\.scheme\?\.lowercased\(\) == "https",\s*url\.user == nil, url\.password == nil,\s*'
+            r"url\.port == nil \|\| url\.port == 443,\s*let host = url\.host\?\.lowercased\(\),\s*hosts\.contains\(host\) else \{\s*return false\s*\}\s*return true",
+            fetch_rule.group(0),
+        ) is not None,
+        "the native fetch rule changed: it must require https, no credentials, the default port and a listed host, and nothing else may let a URL through",
     )
     require(
         "RiseScriptMessageProxy" in allowed_hosts_block,
@@ -600,8 +923,51 @@ def main() -> int:
         "the simulated device bezel is back in a shipping build",
     )
     screenshot_generator = SCREENSHOT_SCRIPT.read_text(encoding="utf-8")
+    # The harness's stylesheet, rule by rule. Looking for "screenshot-ipad ."
+    # missed `html.screenshot-ipad body {`, `html.screenshot-ipad>.app-shell {`
+    # and any layout hung on html.screenshot-mode instead.
     require(
-        "screenshot-ipad ." not in screenshot_generator,
+        screenshot_generator.count("<style") == 1
+        and not re.search(r'createElement\("style"\)|insertRule|adoptedStyleSheets|\.cssText', screenshot_generator),
+        "the screenshot harness adds styles outside its one <style> block",
+    )
+    harness_css = re.search(r'<style id="app-store-screenshot-css">(.*?)</style>', screenshot_generator, re.DOTALL)
+    require(harness_css is not None, "the screenshot harness stylesheet is missing")
+    harness_rules = re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", harness_css.group(1), flags=re.DOTALL))
+    require(bool(harness_rules), "the screenshot harness stylesheet has no rules; this check is reading nothing")
+    # Everything the harness may style: stop motion, drop the page chrome a
+    # browser window adds, and make <main> the scroller at the capture size.
+    # No grid, flex, column, font or spacing rule: layout is the app's.
+    motion = {"animation", "transition", "scroll-behavior"}
+    allowed_harness_styles = {
+        "html.screenshot-mode": motion | {"width", "min-height", "margin", "padding", "display", "place-items", "overflow", "background"},
+        "html.screenshot-mode body": motion | {"width", "min-height", "margin", "padding", "display", "place-items", "overflow", "background"},
+        "html.screenshot-mode *": motion,
+        "html.screenshot-mode *::before": motion,
+        "html.screenshot-mode *::after": motion,
+        "html.screenshot-mode .app-shell": {"width", "height", "min-height", "border-radius", "box-shadow", "overflow", "background"},
+        "html.screenshot-mode main": {"height", "overflow-y"},
+        "html.screenshot-mode .footer-tabs": {"position", "left", "right", "bottom"},
+    }
+    for selectors, declarations in harness_rules:
+        properties = {item.split(":", 1)[0].strip() for item in declarations.split(";") if item.strip()}
+        for selector in (" ".join(part.split()) for part in selectors.split(",")):
+            require(
+                "screenshot-ipad" not in selector and "screenshot-iphone" not in selector,
+                f"the screenshot harness is injecting a device layout again ({selector}); the app must own its own layout",
+            )
+            require(
+                selector in allowed_harness_styles,
+                f"the screenshot harness styles `{selector}`, which is not on the allow-list; if a capture looks wrong, fix the app",
+            )
+            extra = sorted(properties - allowed_harness_styles[selector])
+            require(
+                not extra,
+                f"the screenshot harness sets {', '.join(extra)} on `{selector}`; the harness may stop motion and size the "
+                "scroller, never lay the app out",
+            )
+    require(
+        re.search(r"\.screenshot-ipad[^{};\n]*\{", re.sub(r"/\*.*?\*/", "", screenshot_generator, flags=re.DOTALL)) is None,
         "the screenshot harness is injecting an iPad layout again; the app must own its own layout",
     )
 
@@ -673,9 +1039,16 @@ def main() -> int:
         'reportFreshness(report) === "expired"' in web,
         "an expired report is not excluded from the displayed reading",
     )
+    location_expiry = re.search(r"const LOCATION_EXPIRY_HOURS = (\d+);", web)
+    read_location = without_comments(js_function(web, "function readUserLocation() {"))
     require(
-        "LOCATION_EXPIRY_HOURS" in web,
-        "a saved location is used forever again, whatever its age",
+        location_expiry is not None and 1 <= int(location_expiry.group(1)) <= 24
+        and re.search(
+            # Further `||` reasons to discard are fine; an `&&` could keep an old one.
+            r"if \(age === null \|\| age > LOCATION_EXPIRY_HOURS(?: \|\| [^&\n]*?)?\) \{\s*localStorage\.removeItem\(USER_LOCATION_KEY\);\s*return null;",
+            read_location,
+        ) is not None,
+        "a saved location is used forever again, whatever its age: readUserLocation must drop one older than LOCATION_EXPIRY_HOURS",
     )
 
     # --- The journal records the moment, not the edit -------------------------
@@ -683,9 +1056,12 @@ def main() -> int:
         "const preservedReadings = {}" in web,
         "editing a catch rewrites its flow and temperature with today's values again",
     )
+    save_log_entry = without_comments(js_function(web, "async function saveLogEntry(logForm) {"))
     require(
-        "let logSaveInFlight = false;" in web,
-        "the save path is re-entrant again; a double-tap writes the catch twice",
+        "let logSaveInFlight = false;" in web
+        and re.search(r"async function saveLogEntry\(logForm\) \{\s*if \(logSaveInFlight\) return;\s*logSaveInFlight = true;", save_log_entry) is not None
+        and re.search(r"finally \{\s*logSaveInFlight = false;", save_log_entry) is not None,
+        "the save path is re-entrant again; a double-tap writes the catch twice (saveLogEntry must return while a save is in flight)",
     )
     require(
         "if (photoToDelete) deleteStoredPhoto(photoToDelete);" in web,
@@ -856,13 +1232,52 @@ def main() -> int:
     # the device for a file that has never existed.
     for word in ("mockup", "prototype", "demo only"):
         require(word not in web.lower(), f"a shipping build calls itself a {word}")
-    referenced = set(re.findall(r'url\("([^"?:]+\.png)"\)', web))
+    # Every artwork path the app names, in the repository and in the bundle.
+    # The old pattern only matched url("....png"); the app has none - its 46
+    # plates are `plate: "bug-plates/..."` strings - so the loop ran over
+    # nothing and "every referenced asset exists" printed regardless.
     require(
-        "the-rise-river.png" not in referenced,
+        not re.search(r"[\"'(]the-rise-river\.png", web),
         "the app references an image that is not in the repository and is gitignored",
     )
-    for asset in sorted(referenced):
+    bundle_dir = BUNDLED_WEB.parent
+    referenced = sorted(set(re.findall(r"""["'(]((?:bug|fly)-plates/[^"'()\s?#]+)""", web)))
+    require(
+        len(referenced) >= 10,
+        f"found only {len(referenced)} bug-plates/ or fly-plates/ paths in the app; the artwork references changed shape "
+        "and this check is reading nothing",
+    )
+    for asset in referenced:
+        require(
+            re.fullmatch(r"(?:bug|fly)-plates/[A-Za-z0-9._-]+\.png", asset) is not None,
+            f"unexpected artwork path in the app: {asset}",
+        )
         require((ROOT / asset).is_file(), f"the app references a missing asset: {asset}")
+        require(
+            (bundle_dir / asset).is_file(),
+            f"the app references an asset that is not in the iOS bundle: {(bundle_dir / asset).relative_to(ROOT).as_posix()}",
+        )
+    other_images = sorted(set(re.findall(r"""url\(["']?(?!data:)([^"')]+\.(?:png|jpe?g|webp|svg|gif))""", web)) - set(referenced))
+    require(
+        not other_images,
+        f"the app references images outside bug-plates/ and fly-plates/, which nothing bundles: {', '.join(other_images)}",
+    )
+    # The bundle carries its own copy of both directories. A plate redrawn in
+    # one and not the other ships the old artwork, or none.
+    for plates in ("bug-plates", "fly-plates"):
+        def plate_hashes(directory: Path) -> dict[str, str]:
+            return {path.name: sha256(path) for path in sorted(directory.iterdir()) if path.is_file() and not path.name.startswith(".")}
+        require((ROOT / plates).is_dir() and (bundle_dir / plates).is_dir(), f"{plates}/ is missing from the repository or the iOS bundle")
+        root_plates = plate_hashes(ROOT / plates)
+        bundle_plates = plate_hashes(bundle_dir / plates)
+        differing = sorted(
+            name for name in set(root_plates) | set(bundle_plates) if root_plates.get(name) != bundle_plates.get(name)
+        )
+        require(
+            not differing,
+            f"{plates}/ differs between the repository root and ios/TheRise/TheRise/Web/: {', '.join(differing[:6])}"
+            + (f" and {len(differing) - 6} more" if len(differing) > 6 else ""),
+        )
 
     # A pre-filled length recorded a 17-inch fish nobody measured.
     require(
@@ -987,9 +1402,18 @@ def main() -> int:
         'subscriptionActionPending = "purchase"' in web and 'subscriptionActionPending = "restore"' in web,
         "purchase and restore no longer mark themselves as the action in flight",
     )
+    # On the code, not on the comment above it: the status query disarms the
+    # welcome panel before it posts, and arms nothing.
+    status_query = without_comments(js_function(web, "function syncSubscriptionStatus() {"))
+    disarm = status_query.find("subscriptionActionPending = null;")
     require(
-        re.search(r'action: "status" \}\);', web) and "// A status query is not a purchase" in web,
+        disarm >= 0 and disarm < status_query.find('postSubscriptionMessage({ action: "status" });')
+        and len(re.findall(r"subscriptionActionPending\s*=", status_query)) == 1,
         "the startup status query can arm the welcome panel for a returning subscriber",
+    )
+    require(
+        'if (proAccessActive && (pendingAction === "purchase" || pendingAction === "restore")) {' in web,
+        "the welcome panel opens for a reply that was not a purchase or a restore",
     )
 
     # The Today hero is taller than a phone screen, so landing on the right tab
@@ -1048,6 +1472,22 @@ def main() -> int:
     require(result.returncode == 0, "app behaviour tests failed")
     logic_summary = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else "no output"
 
+    # The same suite on a list of future dates and in other time zones. An
+    # assertion that only holds today, or an app rule that breaks on a date,
+    # fails the release check now instead of on the day (README, "Tests").
+    require(TIME_TRAVEL_TESTS.is_file(), "the time-travel run of the behaviour tests is missing")
+    travel_result = subprocess.run(
+        ["bash", str(TIME_TRAVEL_TESTS)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    if travel_result.returncode != 0:
+        sys.stdout.write(travel_result.stdout)
+        sys.stderr.write(travel_result.stderr)
+    require(travel_result.returncode == 0, "app behaviour tests fail on another date or in another time zone")
+    travel_summary = travel_result.stdout.strip().splitlines()[-1] if travel_result.stdout.strip() else "no output"
+
     require(APP_DOM_TESTS.is_file(), "real-DOM tests are missing")
     dom_result = subprocess.run(
         ["node", str(APP_DOM_TESTS)],
@@ -1060,6 +1500,23 @@ def main() -> int:
         sys.stderr.write(dom_result.stderr)
     require(dom_result.returncode == 0, "real-DOM tests failed")
     dom_summary = dom_result.stdout.strip().splitlines()[-1] if dom_result.stdout.strip() else "no output"
+
+    # The launch contract: the scene delegate the plist names exists and owns
+    # the window, and the purpose strings are present. Plain Python over the
+    # plist and AppDelegate.swift, so it runs anywhere - and it was run by
+    # nothing: not npm test, not this check.
+    require(LAUNCH_TESTS.is_file(), "launch-contract checks are missing")
+    launch_result = subprocess.run(
+        [sys.executable, str(LAUNCH_TESTS)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    if launch_result.returncode != 0:
+        sys.stdout.write(launch_result.stdout)
+        sys.stderr.write(launch_result.stderr)
+    require(launch_result.returncode == 0, "launch-contract checks failed")
+    launch_summary = launch_result.stdout.strip().splitlines()[-1] if launch_result.stdout.strip() else "no output"
 
     require(STORE_TESTS.is_file(), "native storage tests are missing")
     store_result = subprocess.run(
@@ -1081,6 +1538,14 @@ def main() -> int:
         "native storage tests did not run (no swiftc); run on a Mac, or pass --skip-native to accept that",
     )
 
+    # `npm test` runs every suite this check runs, through one script that
+    # ends by saying which of them did not run.
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    test_all = (ROOT / "scripts/test-all.sh").read_text(encoding="utf-8") if (ROOT / "scripts/test-all.sh").is_file() else ""
+    require(package.get("scripts", {}).get("test") == "bash scripts/test-all.sh", "npm test no longer runs scripts/test-all.sh")
+    for script in (APP_LOGIC_TESTS, TIME_TRAVEL_TESTS, APP_DOM_TESTS, LAUNCH_TESTS, STORE_TESTS):
+        require(f"scripts/{script.name}" in test_all, f"npm test does not run scripts/{script.name}")
+
     if args.online:
         check_online(PRIVACY_URL)
         check_online(EULA_URL)
@@ -1090,7 +1555,7 @@ def main() -> int:
     print("PASS: bounded catch-photo compression and storage failure handling")
     print("PASS: subscription disclosure, legal links, and localized-price bridge")
     if not args.skip_screenshots:
-        print("PASS: regenerated Pro and IAP review screenshots")
+        print(f"PASS: all {len(expected_screenshots)} App Store and subscription review screenshots match this build and the generator")
     print("PASS: version 1.0 build 17 and RevenueCat product identifiers")
     print("PASS: App Store metadata/IAP submission checklist")
     print("PASS: catch-log durability, export, and native container storage")
@@ -1098,6 +1563,9 @@ def main() -> int:
     print("PASS: alerts are free, local, registered natively and testable off-device")
     print("PASS: Apple Watch bridge registered, shared models Foundation-only, Watch sources present")
     print("PASS: the week planner scores forecast and season, and marks typical closures")
+    if regs_year_stale:
+        print(f"ALLOWED: the bundled ODFW regulations are for {regs_year} and it is {today.year} (--allow-stale-regulations) - "
+              "every Regulations block in this build says the summary is out of date")
     print(f"PASS: ODFW regulations cover every water, cite ODFW, and were checked within 13 months ({oldest_checked.isoformat()})")
     print("PASS: the March 1 check for new ODFW regulations is present, stored, and triggered")
     print("PASS: Snap a bug is photo-assisted, says so, and covers every bug")
@@ -1118,7 +1586,7 @@ def main() -> int:
     print("PASS: an edit keeps the conditions, one tap writes one catch, photos outlive a failed write")
     print("PASS: negation and forecast text are read correctly, search input escaped and stable")
     print("PASS: the Pro card fits every price state, search keeps the selection, a failed write changes nothing")
-    print("PASS: Oregon time drives the score, nothing clips at 320pt, and every referenced asset exists")
+    print(f"PASS: Oregon time drives the score, nothing clips at 320pt, and all {len(referenced)} referenced plates exist in the repository and the bundle")
     print("PASS: the rating breakdown is labelled, flow history shows real readings, no mockup language")
     print("PASS: privacy manifest present, declared, and in the Resources build phase")
     print("PASS: the app paints the whole window and insets itself under the notch")
@@ -1126,9 +1594,11 @@ def main() -> int:
     print("PASS: a purchase lands the buyer on what it unlocked, a relaunch does not")
     print("PASS: a fresh install is told what to set up, and a long journal pages")
     print(f"PASS: app behaviour tests ({logic_summary})")
+    print(f"PASS: app behaviour tests on other dates and in other time zones ({travel_summary})")
     print(f"PASS: real-DOM tests ({dom_summary})")
+    print(f"PASS: launch-contract checks ({launch_summary})")
     if native_skipped:
-        print(f"SKIPPED: native storage tests ({store_summary}) - not verified")
+        print(f"SKIPPED: native storage tests ({store_summary}) - NOT verified; run scripts/test-rise-store.sh on a Mac before submitting")
     else:
         print(f"PASS: native storage tests ({store_summary})")
     if args.online:
