@@ -1719,11 +1719,37 @@ group("Apple Watch: a pack is posted only when it changed");
   context.toggleSavedWater("metolius");
   context.postWatchPack();
   const before = posted.length;
+  /* The debounce is driven by hand. This used to wait WATCH_PACK_DEBOUNCE_MS
+     + 200 of real time and count the posts, and failed about one run in three:
+     the harness's launch sync (and the planner fetch after it) is still
+     settling in the background at this point, and each of its renders
+     restarts the debounce - so on a slow run the pack was posted after the
+     assertion, or the timer fired while that sync had a water "loading" and
+     rightly posted nothing. Nothing here yields, so nothing can interleave. */
+  const realSetTimeout = context.setTimeout;
+  const realClearTimeout = context.clearTimeout;
+  const pendingTimers = new Map();
+  let nextTimerId = 1;
+  context.setTimeout = (callback, delay) => {
+    const id = `fake-${nextTimerId += 1}`;
+    pendingTimers.set(id, { callback, delay });
+    return id;
+  };
+  context.clearTimeout = (id) => {
+    if (!pendingTimers.delete(id)) realClearTimeout(id);
+  };
   for (let index = 0; index < 5; index += 1) context.renderScreens("today");
   context.toggleSavedWater("hosmer");
   for (let index = 0; index < 5; index += 1) context.scheduleWatchPack();
-  await new Promise((done) => setTimeout(done, app.WATCH_PACK_DEBOUNCE_MS + 200));
+  const debounces = [...pendingTimers.values()].filter((timer) => timer.callback === context.postWatchPack);
+  context.setTimeout = realSetTimeout;
+  context.clearTimeout = realClearTimeout;
+  assert(debounces.length === 1 && debounces[0].delay === app.WATCH_PACK_DEBOUNCE_MS,
+    `a burst of renders leaves one debounce timer, WATCH_PACK_DEBOUNCE_MS out (${debounces.length} at ${debounces.map((timer) => timer.delay).join(", ")} ms)`);
+  assert(posted.length === before, "and posts nothing until it fires");
+  debounces.forEach((timer) => timer.callback());
   assert(posted.length === before + 1, `a burst of renders posts one pack, after the debounce (${posted.length - before})`);
+  assert(context.postWatchPack() === false && posted.length === before + 1, "and a repaint after it posts nothing more");
   context.toggleSavedWater("hosmer");
   context.webkit = { messageHandlers: { riseWatch: { postMessage() { throw new Error("bridge gone"); } } } };
   const keyBefore = app.watchPackPostedKeyNow();
@@ -2228,6 +2254,491 @@ group("Audit round 2 (D3, D4, D6, D7, D8, D15): regulation text matches its sour
   assert(/51 `confirmed`, 11 `verify`/.test(doc), "the audit document states the same counts");
 }
 
+/* ------------------------------------------------------------------ */
+/* Round 3, web batch 2 (V3-V21). V22 is the debounce test above.      */
+/* ------------------------------------------------------------------ */
+
+group("Round 3 (V3): Delete is armed by one tap and held by the catch, not its index");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const action = (selector) => app.clickActions.find(([name]) => name === selector)[1];
+  const entry = (notes) => ({
+    loggedAt: "2026-06-21T18:00:00.000Z", date: "Jun 21, 2026", time: "6:00 PM", waterName: "Crooked River", waterId: "crooked",
+    fly: "Zebra Midge #18", fish: "Redband Trout", length: "", count: "1", notes, flow: "", temp: "", photoId: "", photo: ""
+  });
+  const tap = (index) => action("[data-delete-log]")({ dataset: { deleteLog: String(index) } });
+  const a = entry("A");
+  const b = entry("B");
+  app.setLogs([a, b]);
+  // Timers are captured so the 5-second revert can be fired by hand.
+  const realSetTimeout = context.setTimeout;
+  const realClearTimeout = context.clearTimeout;
+  const timers = new Map();
+  let nextId = 0;
+  context.setTimeout = (callback, delay) => { nextId += 1; timers.set(`v3-${nextId}`, { callback, delay }); return `v3-${nextId}`; };
+  context.clearTimeout = (id) => { if (!timers.delete(id)) realClearTimeout(id); };
+
+  tap(1);
+  assert(app.getLogs().length === 2 && run("logDeleteConfirm") === b, "the first tap arms that catch and deletes nothing");
+  context.renderLog();
+  const armed = elementFor("#log").innerHTML;
+  assert(/data-delete-log="1" data-delete-confirm>Tap again to delete</.test(armed) && /data-delete-log="0">Delete</.test(armed),
+    "the armed card's button reads \"Tap again to delete\"; the other card's still reads Delete");
+  assert(/class="catch-actions" aria-live="polite"/.test(armed), "the change is announced (aria-live)");
+
+  // A catch lands above it (Fish on!, the Watch): the armed catch moves to index 2.
+  const n = entry("N");
+  app.setLogs([n, a, b]);
+  context.renderLog();
+  assert(/data-delete-log="2" data-delete-confirm>/.test(elementFor("#log").innerHTML) && !/data-delete-log="1" data-delete-confirm/.test(elementFor("#log").innerHTML),
+    "after an insert the armed button is still on the same catch, at its new index");
+  tap(1);
+  assert(app.getLogs().length === 3 && run("logDeleteConfirm") === a, "a tap on the card now at the old index arms that card instead of deleting a stranger");
+  tap(1);
+  assert(app.getLogs().length === 2 && !app.getLogs().includes(a) && run("logDeleteConfirm") === null, "the second tap on the same catch deletes it, and only it");
+
+  tap(0);
+  const revert = [...timers.values()].filter((timer) => timer.delay === run("LOG_DELETE_CONFIRM_MS"));
+  assert(run("LOG_DELETE_CONFIRM_MS") === 5000 && revert.length === 1, `arming starts one ${run("LOG_DELETE_CONFIRM_MS")} ms revert timer (${revert.length})`);
+  revert[0].callback();
+  assert(run("logDeleteConfirm") === null && app.getLogs().length === 2, "which disarms the button without deleting");
+  tap(0);
+  context.activateTab("today");
+  assert(run("logDeleteConfirm") === null, "leaving the Log screen disarms it");
+  tap(0);
+  assert(app.getLogs().length === 2, "so the next tap arms again rather than deleting");
+  run("clearLogDeleteConfirm()");
+  context.setTimeout = realSetTimeout;
+  context.clearTimeout = realClearTimeout;
+  assert(/\.mini-btn,\n    \.ghost-btn,/.test(html), "the journal's Edit and Delete buttons are in the 44pt touch-target block");
+  app.setLogs([]);
+}
+
+group("Round 3 (V5): a refused location request says so where the button is, and Near Me does not stay lit");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const action = (selector) => app.clickActions.find(([name]) => name === selector)[1];
+  const geolocation = context.navigator.geolocation;
+  const savedLocation = run("userLocation");
+  const savedDismissed = run("onboardingDismissed");
+  let pending = null;
+  context.navigator.geolocation = { getCurrentPosition(success, failure) { pending = { success, failure }; } };
+  run("userLocation = null; waterSortMode = 'Best'; locationStatus = 'idle'; onboardingDismissed = false");
+  context.renderWaters();
+  assert(!/data-location-status/.test(elementFor("#waters").innerHTML), "with nothing asked, Waters shows no location line");
+
+  action("[data-water-sort]")({ dataset: { waterSort: "Near" } });
+  context.renderWaters();
+  assert(run("locationStatus") === "loading" && /data-location-status role="status">Finding your location/.test(elementFor("#waters").innerHTML),
+    "while the request is out, the Waters header says so");
+  pending.failure({ code: 1 });
+  assert(run("locationStatus") === "error" && run("waterSortMode") === "Best", `a denied request puts the sort back on Best (${run("waterSortMode")})`);
+  context.renderWaters();
+  const denied = elementFor("#waters").innerHTML;
+  assert(/data-location-status role="status">Location unavailable\. Check permission or service\./.test(denied), "and the Waters header says location is unavailable");
+  assert(/class="active" data-water-sort="Best"/.test(denied) && /class="" data-water-sort="Near"/.test(denied), "Near Me is no longer the active segment");
+  const firstRun = context.firstRunPanel();
+  assert(/data-step="location">[\s\S]*?data-location-status[\s\S]*?Location unavailable/.test(firstRun), "the first-run location step carries the same line");
+  assert((firstRun.match(/data-location-status/g) || []).length === 1, "and only that step does");
+
+  // A saved fix that is still valid keeps Near Me: the list can still be ranked by it.
+  run("userLocation = { lat: 44.3, lon: -121.2, updatedAt: new Date().toISOString() }; waterSortMode = 'Near'");
+  context.requestUserLocation();
+  pending.failure({ code: 3 });
+  assert(run("waterSortMode") === "Near" && run("locationStatus") === "error", "with a valid saved location a failed refresh keeps Near Me");
+  run(`userLocation = { lat: 44.3, lon: -121.2, updatedAt: new Date(Date.now() - ${app.LOCATION_EXPIRY_HOURS + 1} * 3600000).toISOString() }; waterSortMode = 'Near'`);
+  context.requestUserLocation();
+  pending.failure({ code: 3 });
+  assert(run("waterSortMode") === "Best", "an expired saved location does not");
+  context.navigator.geolocation = undefined;
+  run("userLocation = null; waterSortMode = 'Near'; locationStatus = 'idle'");
+  context.requestUserLocation();
+  assert(run("waterSortMode") === "Best" && run("locationStatus") === "error", "a device with no location service is told the same way");
+  context.navigator.geolocation = { getCurrentPosition(success) { success({ coords: { latitude: 44.3, longitude: -121.2, accuracy: 20 } }); } };
+  context.requestUserLocation();
+  assert(run("waterSortMode") === "Near" && run("locationStatus") === "ready", "a fix still turns Near Me on");
+  context.renderWaters();
+  assert(!/data-location-status/.test(elementFor("#waters").innerHTML), "and the line goes away");
+
+  context.navigator.geolocation = geolocation;
+  context.__v5 = { savedLocation, savedDismissed };
+  run("userLocation = __v5.savedLocation; onboardingDismissed = __v5.savedDismissed; waterSortMode = 'Best'; locationStatus = 'idle'");
+  localStorage.removeItem(run("USER_LOCATION_KEY"));
+  delete context.__v5;
+}
+
+group("Round 3 (V6): the rating breakdown has the wind and forecast rows the paywall promises");
+{
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  const hosmer = app.waters.find((water) => water.id === "hosmer");
+  const saved = { crooked: app.liveReports.byWater.crooked, hosmer: app.liveReports.byWater.hosmer };
+  const report = (wind, forecast, cachedAt = new Date().toISOString()) => ({ status: "ready", cachedAt, usgs: {}, nws: { wind, forecast } });
+  const row = (water, label) => context.scoreBreakdownItems(water).find(([name]) => name === label);
+  const labels = (water) => context.scoreBreakdownItems(water).map(([name]) => name);
+  assert(/wind and forecast/.test(JSON.stringify(app.PRO_FEATURES)), "the paywall still promises wind and forecast");
+
+  app.liveReports.byWater.crooked = report("22 mph W", "Mostly Cloudy");
+  assert(row(crooked, "Wind")?.[1] === "22 mph W" && row(crooked, "Wind")[2] === "Over 18 mph: -0.25", `a river's wind row says what the score did (${row(crooked, "Wind")?.[2]})`);
+  assert(row(crooked, "Sky / forecast")?.[1] === "Mostly Cloudy" && row(crooked, "Sky / forecast")[2] === "Cloud cover: +0.2",
+    `and so does its forecast row (${row(crooked, "Sky / forecast")?.[2]})`);
+  assert(labels(crooked).includes("Flow") && !labels(crooked).includes("Wind lanes"), "a river keeps its Flow row beside the new Wind row");
+  const windy = Number(app.fishScore(crooked));
+  app.liveReports.byWater.crooked = report("10 mph W", "Mostly Cloudy");
+  const calm = Number(app.fishScore(crooked));
+  assert(row(crooked, "Wind")[2] === "18 mph or under: no change on a river", `18 mph or under moves nothing, and says so (${row(crooked, "Wind")[2]})`);
+  assert(Math.abs((windy - calm) - (-.25)) <= .051, `the -0.25 in the row is the -0.25 in fishScore (${calm} -> ${windy})`);
+  app.liveReports.byWater.crooked = report("10 mph W", "Sunny");
+  const sunny = Number(app.fishScore(crooked));
+  assert(row(crooked, "Sky / forecast")[2] === "No cloud, thunder or snow in the forecast: no change", `a clear forecast is "no change" (${row(crooked, "Sky / forecast")[2]})`);
+  assert(Math.abs((calm - sunny) - .2) <= .051, `the +0.2 for cloud is fishScore's (${sunny} -> ${calm})`);
+  app.liveReports.byWater.crooked = report("10 mph W", "Chance Thunderstorms");
+  assert(row(crooked, "Sky / forecast")[2] === "Thunder or snow: -0.45", `thunder reads -0.45 (${row(crooked, "Sky / forecast")[2]})`);
+  assert(Math.abs((Number(app.fishScore(crooked)) - sunny) - (-.45)) <= .051, "as it scores");
+  app.liveReports.byWater.crooked = report("10 mph W", "Cloudy With Snow Showers");
+  assert(row(crooked, "Sky / forecast")[2] === "Cloud cover: +0.2; Thunder or snow: -0.45", `both adjustments are listed when both apply (${row(crooked, "Sky / forecast")[2]})`);
+
+  // Honesty: a reference wind, a missing forecast and an expired report move nothing.
+  delete app.liveReports.byWater.crooked;
+  assert(row(crooked, "Wind")[1] === crooked.wind && row(crooked, "Wind")[2] === "Not measured - does not move the score",
+    `with no report the wind shown is the reference value, labelled as not moving the score (${row(crooked, "Wind")[2]})`);
+  assert(row(crooked, "Sky / forecast")[1] === "No forecast" && row(crooked, "Sky / forecast")[2] === "Not measured - does not move the score", "and there is no forecast to explain");
+  app.liveReports.byWater.crooked = report("30 mph W", "Thunderstorms", new Date(Date.now() - (app.READING_EXPIRY_HOURS + 1) * 3600000).toISOString());
+  assert(row(crooked, "Wind")[2] === "Not measured - does not move the score" && row(crooked, "Sky / forecast")[2] === "Not measured - does not move the score",
+    "an expired report is not explained as a score factor");
+
+  // Lakes: one wind row, under the name it always had.
+  app.liveReports.byWater.hosmer = report("8 mph W", "Sunny");
+  assert(labels(hosmer).filter((name) => /wind/i.test(name)).join("|") === "Wind lanes" && !labels(hosmer).includes("Flow"),
+    `a lake has exactly one wind row, "Wind lanes", and no Flow row (${labels(hosmer).join(", ")})`);
+  assert(row(hosmer, "Wind lanes")[2] === "4-11 mph chop: +0.25" && labels(hosmer).includes("Sky / forecast"), `it explains the lake's own band (${row(hosmer, "Wind lanes")[2]})`);
+  // Compared inside one prime-window regime: over 14 mph a lake's window is
+  // "wind decides", which moves the Time of day row as well.
+  const chop = Number(app.fishScore(hosmer));
+  app.liveReports.byWater.hosmer = report("12 mph W", "Sunny");
+  assert(/no change/.test(row(hosmer, "Wind lanes")[2]) && Math.abs((chop - Number(app.fishScore(hosmer))) - .25) <= .051,
+    `between the two bands is "no change", 0.25 under the chop band (${row(hosmer, "Wind lanes")[2]}; ${app.fishScore(hosmer)} vs ${chop})`);
+  app.liveReports.byWater.hosmer = report("15 mph W", "Sunny");
+  const breezy = Number(app.fishScore(hosmer));
+  app.liveReports.byWater.hosmer = report("20 mph W", "Sunny");
+  assert(row(hosmer, "Wind lanes")[2] === "Over 16 mph: -0.55" && Math.abs((Number(app.fishScore(hosmer)) - breezy) - (-.55)) <= .051,
+    `over 16 mph is -0.55, as it scores (${breezy} -> ${app.fishScore(hosmer)})`);
+
+  for (const [id, value] of Object.entries(saved)) {
+    if (value) app.liveReports.byWater[id] = value;
+    else delete app.liveReports.byWater[id];
+  }
+}
+
+group("Round 3 (V7): a water's report is the whole of its block, and spelled-out hatch names are read");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const water = (id) => app.waters.find((item) => item.id === id);
+  const source = { label: "ODFW Central Zone", type: "agency", readable: true };
+  const read = (id, text) => app.extractSignalsForWater(water(id), text, source);
+  const realMonth = context.currentMonth;
+  // June, so no hatch below is dropped for being out of season.
+  context.currentMonth = () => 6;
+
+  // The page the app actually parses, as ODFW served it on 2026-11-28: no
+  // per-water headings, one bulleted sentence per water or list of waters.
+  const fixture = readFileSync(join(root, "scripts/fixtures/odfw-central-zone-report-2026-11-28.html"), "utf8");
+  const real = app.textFromHtml(fixture);
+  assert(/\nFollowing trophy trout stockings, the Fall River has been fishing exceptionally well\.\n/.test(real), "each bullet of the real page is its own block");
+  const fall = read("fall-river", real);
+  assert(fall?.cues.includes("positive human report") && fall.scoreBoost > 0 && !fall.hatches.length && !fall.flies.length,
+    `"the Fall River has been fishing exceptionally well" is a positive report, with no hatch invented (${JSON.stringify(fall)})`);
+  assert(/consistent trout fishing/.test(app.passageAboutWater(water("lower-deschutes"), real)) && read("lower-deschutes", real) === null,
+    "\"consistent trout fishing on the lower Deschutes\" is attributed, and reads as no signal rather than a guessed one");
+  for (const id of ["lake-billy-chinook", "haystack", "ochoco-reservoir"]) {
+    assert(read(id, real)?.cues.includes("positive human report"), `"${water(id).name} ... are good options" reaches every water in the list (${id})`);
+  }
+  assert(!/Regulation Updates/.test(app.passageAboutWater(water("ochoco-reservoir"), real)), "the next heading on the page is not part of the last bullet");
+  assert(/Crane Prairie/.test(app.passageAboutWater(water("crane-prairie"), real)) && read("crane-prairie", real) === null, "a photo caption naming Crane Prairie is not a report");
+  const others = app.waters.filter((item) => !["fall-river", "lake-billy-chinook", "haystack", "ochoco-reservoir"].includes(item.id) && read(item.id, real));
+  assert(others.length === 0, `no other water gets a signal from the page (${others.map((item) => item.id).join(", ") || "none"})`);
+
+  // The two layouts the audit named: a heading, or a bold lead-in, then paragraphs.
+  const headed = app.textFromHtml("<h3>Crooked River</h3><p>Fishing has been good for redband trout. Blue-winged olives are hatching midday. Anglers are finding success with zebra midges.</p>");
+  const crookedHeaded = read("crooked", headed);
+  assert(crookedHeaded?.hatches.includes("BWO") && crookedHeaded.flies.includes("Zebra Midge #20") && crookedHeaded.scoreBoost > 0,
+    `the whole paragraph under a heading is that water's report, not its first sentence (${JSON.stringify(crookedHeaded)})`);
+  const leadIn = app.textFromHtml("<p><strong>CROOKED RIVER:</strong> redband trout, mountain whitefish</p><p>Fishing has been good. Blue winged olives are hatching midday.</p><p>Caddisflies are coming off in the evening.</p><p><strong>METOLIUS RIVER:</strong> bull trout</p><p>Fishing is slow.</p>");
+  const crookedLead = read("crooked", leadIn);
+  const metoliusLead = read("metolius", leadIn);
+  assert(crookedLead?.hatches.includes("BWO") && crookedLead.hatches.includes("Caddis") && crookedLead.scoreBoost > 0,
+    `a bold "CROOKED RIVER:" line carries through every paragraph under it (${JSON.stringify(crookedLead?.hatches)})`);
+  assert(metoliusLead && metoliusLead.scoreBoost < 0 && !metoliusLead.hatches.includes("BWO") && !metoliusLead.hatches.includes("Caddis"),
+    `and stops at the next water's line (${JSON.stringify(metoliusLead)})`);
+  const plain = read("crooked", "The Crooked River is fishing well. Blue-winged olives are hatching midday. Anglers are finding success with zebra midges.");
+  assert(plain?.hatches.includes("BWO") && plain.flies.includes("Zebra Midge #20"), "a water named in a paragraph owns the rest of that paragraph");
+
+  // Where the carry stops.
+  const acrossWater = app.textFromHtml("<h3>Crooked River</h3><p>The Metolius is fishing well with green drakes.</p><p>PMDs in the afternoon.</p>");
+  assert(!read("crooked", acrossWater)?.hatches.includes("Green Drake") && !read("crooked", acrossWater)?.hatches.includes("PMD"),
+    "nothing is carried across another water's mention");
+  assert(read("metolius", acrossWater)?.hatches.join(",") === "Green Drake", "and a water named mid-section owns only its own paragraph");
+  const nextHeading = app.textFromHtml("<h3>Crooked River</h3><p>Fishing has been good.</p><h3>Regulation Updates</h3><p>Caddis are hatching statewide.</p>");
+  assert(read("crooked", nextHeading)?.scoreBoost > 0 && !read("crooked", nextHeading).hatches.includes("Caddis"), "the next heading-like line ends the section");
+  const sameWater = app.textFromHtml("<h3>Crooked River</h3><p>The Crooked River below Bowman Dam has been good.</p><p>Blue-winged olives midday.</p>");
+  assert(read("crooked", sameWater)?.hatches.includes("BWO"), "naming the same water again inside its section does not end it");
+  const unplaced = app.textFromHtml("<h3>Crooked River</h3><p>Deschutes County has closed the access road.</p><p>Caddis are hatching.</p>");
+  assert(!read("crooked", unplaced)?.hatches.includes("Caddis"), "a place the app cannot assign ends the carry like any other name");
+  const notice = app.textFromHtml("<h3>Metolius River</h3><p>The campground road is now open for the season.</p><p>Parking is limited at the trailhead.</p>");
+  assert(read("metolius", notice) === null, "a section with no fishing content is still not a report");
+  const twoWaters = "Anglers who found the Crooked River too high moved to the Metolius, where fishing has been good on green drakes.";
+  assert(read("metolius", twoWaters)?.hatches.includes("Green Drake") && !read("crooked", twoWaters)?.hatches.includes("Green Drake"),
+    "a sentence naming two waters, not as a list, is still split between them");
+  const listed = "Fishing has been slow on the Crooked River and the Metolius River.";
+  assert(read("crooked", listed)?.scoreBoost < 0 && read("metolius", listed)?.scoreBoost < 0, "a list of waters shares what is said of the list");
+  assert(run("isHeadingLikeBlock('CROOKED RIVER: redband trout, mountain whitefish')") && run("isHeadingLikeBlock('Regulation Updates')")
+    && !run("isHeadingLikeBlock('Fishing is slow and flows are high')") && !run("isHeadingLikeBlock('Double rainbows at Crane Prairie. Photo by a biologist')"),
+    "a heading-like line is short, has no full stop and no verb");
+
+  // Hatch names as reports write them.
+  const hatchesIn = (text) => run(`assertedSignals(passageClauses(${JSON.stringify(text.toLowerCase())}), hatchSignalMap)`).join(",");
+  const expected = [
+    ["Blue-winged olives are hatching midday", "BWO"],
+    ["Blue winged olive duns in the afternoon", "BWO"],
+    ["blue-wing olives in the afternoon", "BWO"],
+    ["Baetis are hatching", "BWO"],
+    ["Caddisflies are coming off in the evening", "Caddis"],
+    ["a caddisfly hatch at dusk", "Caddis"],
+    ["October caddisflies are out", "October Caddis"],
+    ["golden stoneflies along the banks", "Stonefly"],
+    ["salmonflies are hatching", "Stonefly"],
+    ["salmon flies are hatching", "Stonefly"],
+    ["pale morning duns at midday", "PMD"],
+    ["callibaetis spinners over the weed beds", "Callibaetis"],
+    ["chironomids under an indicator", "Chironomid"],
+    ["damselflies are migrating", "Damsel"],
+    ["yellow sallies in the riffles", "Yellow Sally"],
+    ["grasshoppers on the banks", "Terrestrial"],
+    ["mayflies are hatching", ""]
+  ];
+  for (const [text, hatch] of expected) {
+    assert(hatchesIn(text) === hatch, `"${text}" reads as ${hatch || "no specific hatch"} (${hatchesIn(text) || "nothing"})`);
+  }
+  assert(app.mentionsNoun("caddisflies in the evening", "caddisfly") && app.mentionsNoun("blue-winged olives", "blue-winged olive"), "the plural of each new name is still the name");
+  assert(hatchesIn("there are no blue-winged olives yet") === "", "a denied spelled-out name is still denied");
+  context.currentMonth = realMonth;
+}
+
+group("Round 3 (V14): a Watch catch deleted on the phone stays deleted after the ack list rolls over");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const action = (selector) => app.clickActions.find(([name]) => name === selector)[1];
+  const watchCatch = (watchId, loggedAt) => ({
+    watchId, loggedAt, waterId: "crooked", waterName: "Crooked River", fly: "Zebra Midge #18", fish: "Redband Trout",
+    length: "", count: "1", notes: "", flow: "240 cfs", flowSource: "measured", temp: "53 F", tempSource: "measured"
+  });
+  const posted = [];
+  const savedWebkit = context.webkit;
+  const savedNotice = app.watchNoticeNow();
+  context.webkit = { messageHandlers: { riseWatch: { postMessage: (message) => posted.push(JSON.parse(JSON.stringify(message))) } } };
+  const deletedKey = run("WATCH_DELETED_KEY");
+  localStorage.removeItem(app.WATCH_ACKED_KEY);
+  localStorage.removeItem(deletedKey);
+  app.setLogs([]);
+  const id = "W-TOMB-0001";
+  const delivery = { catches: [watchCatch(id, "2026-06-21T16:00:00.000Z")] };
+  context.riseWatchCatches(delivery);
+  assert(app.getLogs().length === 1 && app.getLogs()[0].watchId === id, "the Watch catch lands in the journal");
+  action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
+  action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
+  assert(app.getLogs().length === 0 && JSON.parse(localStorage.getItem(deletedKey)).join(",") === id, `deleting it records a tombstone (${localStorage.getItem(deletedKey)})`);
+
+  // 500 newer acknowledgements push the deleted id out of the ack list.
+  const newer = Array.from({ length: app.WATCH_ACKED_MAX }, (unused, index) => `W-NEWER-${String(index).padStart(4, "0")}`);
+  localStorage.setItem(app.WATCH_ACKED_KEY, JSON.stringify(newer));
+  posted.length = 0;
+  context.riseWatchCatches(delivery);
+  assert(app.getLogs().length === 0, "after the ack list has rolled over, a resend does not bring the catch back");
+  assert(posted.some((message) => message.action === "catchesSaved" && message.ids.includes(id)), "and it is acknowledged again, so the iPhone and Watch stop offering it");
+  localStorage.removeItem(deletedKey);
+  localStorage.setItem(app.WATCH_ACKED_KEY, JSON.stringify(newer));
+  context.riseWatchCatches(delivery);
+  assert(app.getLogs().length === 1, "(without the tombstone the same resend re-inserts it - the bug)");
+  app.setLogs([]);
+
+  // The tombstone list is capped, newest kept, and a full disk only costs the tombstone.
+  const cap = run("WATCH_DELETED_MAX");
+  localStorage.setItem(deletedKey, JSON.stringify(Array.from({ length: cap }, (unused, index) => `W-OLD-${String(index).padStart(5, "0")}`)));
+  run("rememberWatchDeletedId('W-NEWEST-0001')");
+  const kept = JSON.parse(localStorage.getItem(deletedKey));
+  assert(cap === 2000 && kept.length === cap && kept[kept.length - 1] === "W-NEWEST-0001" && !kept.includes("W-OLD-00000"), `the list holds the newest ${cap} (${kept.length})`);
+  run("rememberWatchDeletedId('not an id!')");
+  assert(JSON.parse(localStorage.getItem(deletedKey)).length === cap, "a malformed id is never stored");
+  const realSetItem = localStorage.setItem;
+  localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+  let threw = false;
+  try { run("rememberWatchDeletedId('W-FULL-DISK-1')"); } catch { threw = true; }
+  localStorage.setItem = realSetItem;
+  assert(!threw, "a failed tombstone write does not throw");
+  localStorage.setItem(deletedKey, "{not json");
+  assert(run("readWatchDeletedIds().size") === 0, "an unreadable tombstone list reads as empty");
+
+  localStorage.removeItem(deletedKey);
+  localStorage.removeItem(app.WATCH_ACKED_KEY);
+  context.webkit = savedWebkit;
+  context.__v14 = savedNotice;
+  run("watchCatchNotice = __v14");
+  delete context.__v14;
+  app.resetWatchPack();
+  app.setLogs([]);
+}
+
+group("Round 3 (V15): a missing reading is not a reading of zero");
+{
+  const realUrl = context.nwsForecastUrlFor;
+  const realForecast = context.fetchNwsForecast;
+  const realJson = context.fetchJsonWithTimeout;
+  const period = (temperature, extra = {}) => ({ temperature, windSpeed: "8 mph", windDirection: "W", shortForecast: "Sunny", startTime: "2026-06-21T18:00:00-07:00", ...extra });
+  context.nwsForecastUrlFor = async () => "https://api.weather.gov/gridpoints/PDT/1,1/forecast/hourly";
+  const nws = async (first) => {
+    context.fetchNwsForecast = async () => ({ properties: { periods: [first] } });
+    return context.fetchNwsReport({ lat: 44.1, lon: -121.2 }).then((report) => report, (error) => error.message);
+  };
+  assert((await nws(period(null))).air === null, "a null NWS temperature is no air temperature, not \"0 F\"");
+  assert((await nws(period(""))).air === null && (await nws(period(undefined))).air === null, "nor is a blank or missing one");
+  assert((await nws(period(0))).air === "0 F" && (await nws(period(71.4))).air === "71 F", "a real 0 F and a real 71 F are still read");
+  assert((await nws(period(null))).wind === "8 mph W", "the rest of the period is still used");
+  assert(/no forecast/i.test(await nws({ temperature: null, windSpeed: null, shortForecast: null })), "a period with nothing in it is still not a forecast");
+  context.nwsForecastUrlFor = realUrl;
+  context.fetchNwsForecast = realForecast;
+
+  const day = (temperature, extra = {}) => ({ isDaytime: true, startTime: "2026-06-22T06:00:00-07:00", temperature, temperatureUnit: "F", windSpeed: "5 to 10 mph", shortForecast: "Sunny", ...extra });
+  const highOf = (temperature, extra) => context.plannerDaysFromForecast({ properties: { periods: [day(temperature, extra)] } })[0].highF;
+  assert(highOf(null) === null && highOf("") === null && highOf(false) === null && highOf(undefined) === null, "the planner reads a missing high as unknown, not as a freezing 0 F");
+  assert(highOf(0) === 0 && highOf(55) === 55 && highOf(10, { temperatureUnit: "C" }) === 50, "and a real high as itself");
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  const dayOf = (temperature) => context.plannerDaysFromForecast({ properties: { periods: [day(temperature)] } })[0];
+  assert(context.plannerDayScore(crooked, dayOf(null)) === context.plannerDayScore(crooked, dayOf(55)), "so a day with no high is not scored as a freeze");
+  assert(context.plannerDaysFromForecast({ properties: { periods: [day(55, { windSpeed: null })] } })[0].windMph === null, "a missing wind is unknown, not 0 mph");
+
+  const series = (code, value) => ({ variable: { variableCode: [{ value: code }], noDataValue: -999999 }, values: [{ value: [{ value, dateTime: new Date().toISOString() }] }] });
+  context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [series("00060", null), series("00010", "")] } });
+  const blank = await app.fetchUsgsReport({ usgs: "14087400" }).then(() => "resolved", (error) => error.message);
+  assert(/no current readings/.test(blank), `a gauge that sent null and blank values was not read (${blank})`);
+  context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [series("00060", null), series("00010", "12")] } });
+  const partial = await app.fetchUsgsReport({ usgs: "14087400" });
+  assert(partial.flow === null && partial.waterTemp !== null, `a null flow is no flow, not "0 cfs" (${partial.flow})`);
+  context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [series("00060", "0"), series("00010", "12")] } });
+  assert((await app.fetchUsgsReport({ usgs: "14087400" })).flow === "0 cfs", "a gauge that really reads 0 cfs still says so");
+  context.fetchJsonWithTimeout = realJson;
+}
+
+group("Round 3 (V16, V17): count and length are bounded, and a blank time stays blank");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const count = (value) => context.normalizeCatchCount(value);
+  const length = (value) => context.normalizeCatchLength(value);
+  assert(count("100000000000") === "99" && count("99") === "99" && count("100") === "99", "a count over 99 is saved as 99");
+  assert(count("0") === "1" && count("-4") === "1" && count("") === "1" && count("abc") === "1" && count(null) === "1", "a count under 1, blank or not a number is 1");
+  assert(count("3") === "3" && count("2.6") === "3" && count(" 12 ") === "12", "an ordinary count is kept, as a whole number");
+  assert(length("") === "" && length(null) === "" && length("abc") === "" && length("0") === "" && length("-3") === "", "a blank, zero or nonsense length stays blank");
+  assert(length("14.25") === "14.25" && length("14.0") === "14" && length("0.5") === "1", "an ordinary length is kept");
+  assert(length("500") === "60" && length("1e9") === "60", "a length over 60 inches is saved as 60");
+  assert(/length: normalizeCatchLength\(form\.get\("length"\)\),\n        count: normalizeCatchCount\(form\.get\("count"\)\),/.test(html), "Save writes the clamped values");
+
+  const entry = (overrides) => ({
+    loggedAt: "2026-06-21T18:00:00.000Z", date: "Jun 21, 2026", time: "6:00 PM", waterName: "Crooked River", waterId: "crooked",
+    fly: "Zebra Midge #18", fish: "Redband Trout", length: "", count: "1", notes: "", flow: "", temp: "", photoId: "", photo: "", ...overrides
+  });
+  // A journal saved before the bound existed.
+  app.setLogs([entry({ count: "100000000000" }), entry({ count: "5" }), entry({ count: "abc" }), entry({ count: "1e400" }), entry({ count: "-2" })]);
+  context.renderLog();
+  const stats = elementFor("#log").innerHTML;
+  assert(/<strong>9<\/strong><span>Fish<\/span>/.test(stats), `the Fish total ignores counts nobody could have landed (${(stats.match(/<strong>([^<]*)<\/strong><span>Fish/) || [])[1]})`);
+  assert(context.fishInEntry({ count: "100000000000" }) === 1 && context.fishInEntry({ count: "99" }) === 99 && context.fishInEntry({ count: "Infinity" }) === 1,
+    "one absurd entry counts as one catch everywhere totals are taken");
+  assert(context.personalMemoryFor(app.waters.find((water) => water.id === "crooked")).topLoggedFly === "Zebra Midge #18", "and the per-water memory still adds up");
+
+  run("editingLogIndex = null; logFormOpen = true");
+  context.renderLog();
+  const newForm = elementFor("#log").innerHTML;
+  assert(/name="count" type="number" min="1" max="99" step="1" inputmode="numeric"/.test(newForm), "the Count field is bounded 1-99 with a numeric keyboard");
+  assert(/name="length" type="number" min="1" max="60" step="0\.25" inputmode="decimal"/.test(newForm), "the Length field is bounded 1-60 with a decimal keyboard");
+  assert(/<form class="log-form-panel" id="logForm" novalidate>/.test(newForm), "Save clamps rather than leaving it to a browser validation bubble");
+  assert(/name="time" value="[^"]+"/.test(newForm), "a new catch is still prefilled with the current time");
+  assert(/name="fly"[^>]*enterkeyhint="next"/.test(newForm) && /name="time"[^>]*enterkeyhint="done"/.test(newForm)
+    && /name="length"[^>]*enterkeyhint="next"/.test(newForm) && /name="count"[^>]*enterkeyhint="next"/.test(newForm),
+    "the single-line fields say Next on the keyboard, and the last says Done (V13)");
+
+  // V17: an entry with no time.
+  app.setLogs([entry({ time: "", notes: "no time" })]);
+  run("editingLogIndex = 0; logFormOpen = true");
+  context.renderLog();
+  const editForm = elementFor("#log").innerHTML;
+  assert(/name="time" value=""/.test(editForm), "editing a catch with no time leaves the Time field blank, not set to now");
+  assert(/<span>Jun 21, 2026<\/span>/.test(editForm) && !/ - AM</.test(editForm), "its card prints the date alone, not \"- AM\"");
+  assert(app.logCsv().split("\r\n")[1].startsWith('"Jun 21, 2026","","Crooked River"'), "and its CSV row has an empty Time");
+  app.setLogs([entry({ time: "6:00 PM" })]);
+  context.renderLog();
+  assert(/<span>Jun 21, 2026 - 6:00 PM<\/span>/.test(elementFor("#log").innerHTML), "a catch with a time still prints it");
+  run("editingLogIndex = null; logFormOpen = false");
+  app.setLogs([]);
+}
+
+group("Round 3 (V19): the prime-window countdown on the days the clocks change");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  const realWindow = context.primeWindowHours;
+  context.primeWindowHours = () => [11, 15];
+  // Nov 1 2026, 12:30 AM PDT. Clocks go back at 2 AM, so 11 AM PST is 11h 30m away.
+  const fall = context.primeWindowCountdown(crooked, new Date("2026-11-01T07:30:00Z"));
+  assert(fall.state === "before" && fall.text === "Prime window starts in 11h 30m", `fall back, 12:30 AM (${fall.text})`);
+  assert(fall.start.toISOString() === "2026-11-01T19:00:00.000Z" && fall.end.toISOString() === "2026-11-01T23:00:00.000Z",
+    `the Live Activity's start and end are 11 AM and 3 PM PST (${fall.start.toISOString()} - ${fall.end.toISOString()})`);
+  const fallSecond = context.primeWindowCountdown(crooked, new Date("2026-11-01T09:30:00Z"));
+  assert(fallSecond.text === "Prime window starts in 9h 30m", `the second 1:30 AM that night (${fallSecond.text})`);
+  const fallDuring = context.primeWindowCountdown(crooked, new Date("2026-11-01T20:00:00Z"));
+  assert(fallDuring.state === "during" && fallDuring.text === "Prime window ends in 3h", `after the change the same day (${fallDuring.text})`);
+  // Mar 8 2026, 12:30 AM PST. Clocks go forward at 2 AM, so 11 AM PDT is 9h 30m away.
+  const spring = context.primeWindowCountdown(crooked, new Date("2026-03-08T08:30:00Z"));
+  assert(spring.state === "before" && spring.text === "Prime window starts in 9h 30m", `spring forward, 12:30 AM (${spring.text})`);
+  assert(spring.start.toISOString() === "2026-03-08T18:00:00.000Z" && spring.end.toISOString() === "2026-03-08T22:00:00.000Z",
+    `start and end are 11 AM and 3 PM PDT (${spring.start.toISOString()} - ${spring.end.toISOString()})`);
+  const springAfter = context.primeWindowCountdown(crooked, new Date("2026-03-08T22:00:00Z"));
+  assert(springAfter.state === "after", "3 PM PDT that day is past the window");
+  // An ordinary day either side is unchanged.
+  const ordinary = context.primeWindowCountdown(crooked, new Date("2026-11-02T08:30:00Z"));
+  assert(ordinary.text === "Prime window starts in 10h 30m" && ordinary.start.toISOString() === "2026-11-02T19:00:00.000Z", `the day after reads as before (${ordinary.text})`);
+  context.primeWindowHours = realWindow;
+  const instant = (year, month, day, hour) => run(`pacificInstant(${year}, ${month}, ${day}, ${hour}).toISOString()`);
+  assert(instant(2026, 6, 21, 18) === "2026-06-22T01:00:00.000Z" && instant(2026, 1, 15, 0) === "2026-01-15T08:00:00.000Z", "pacificInstant uses the offset in force on that date");
+  assert(instant(2026, 3, 8, 2) === "2026-03-08T10:00:00.000Z", "an hour the clocks skip lands on the hour that follows it");
+  for (const [year, month, day, hour] of [[2026, 11, 1, 11], [2026, 3, 8, 15], [2026, 7, 4, 6], [2026, 12, 31, 23]]) {
+    const parts = context.zonedParts(new Date(instant(year, month, day, hour)));
+    assert(parts.year === year && parts.month === month && parts.day === day && parts.hour === hour && parts.minute === 0,
+      `Oregon's clock reads ${month}/${day} ${hour}:00 at the instant found for it`);
+  }
+}
+
+group("Round 3 (V21): a saved location without coordinates is not a location");
+{
+  const run = (code) => vm.runInContext(code, context);
+  const key = run("USER_LOCATION_KEY");
+  const savedLocation = run("userLocation");
+  const crooked = app.waters.find((water) => water.id === "crooked");
+  const now = new Date().toISOString();
+  const stored = (value) => { localStorage.setItem(key, JSON.stringify(value)); return app.readUserLocation(); };
+  assert(stored({ lat: "abc", lon: null, updatedAt: now }) === null && localStorage.getItem(key) === null, "non-numeric coordinates are discarded, and removed from storage");
+  assert(stored({ lat: 95, lon: -121, updatedAt: now }) === null && stored({ lat: 44, lon: -200, updatedAt: now }) === null, "so are coordinates off the globe");
+  assert(stored({ updatedAt: now }) === null && stored({ lat: null, lon: null, updatedAt: now }) === null && stored({ lat: "44.1", lon: "-121.2", updatedAt: now }) === null,
+    "and missing or text ones");
+  const good = stored({ lat: 44.1, lon: -121.2, accuracy: 20, updatedAt: now });
+  assert(good?.lat === 44.1 && good.lon === -121.2, "a real fix is still read back");
+  localStorage.setItem(key, JSON.stringify({ lat: "abc", lon: null, updatedAt: now }));
+  context.__v21 = app.readUserLocation();
+  run("userLocation = __v21");
+  assert(context.distanceLabel(crooked) === "" && !/NaN/.test(context.waterRankCard(crooked, 2)), "so no card can read \"NaN mi away\"");
+  context.__v21 = savedLocation;
+  run("userLocation = __v21");
+  delete context.__v21;
+  localStorage.removeItem(key);
+}
+
 group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
 {
   const run = (code) => vm.runInContext(code, context);
@@ -2246,11 +2757,14 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   // B1: deleting from the Log screen marks every screen the journal feeds.
   app.setLogs([entry({ notes: "A" }), entry({ notes: "B" })]);
   clearDirty();
+  // Delete takes two taps (round 3, V3): the first only arms the button.
+  action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
+  assert(app.getLogs().length === 2 && dirty().length === 0, "the first Delete tap removes nothing and repaints nothing");
   action("[data-delete-log]")({ dataset: { deleteLog: "0" } });
   const afterDelete = dirty();
   assert(app.getLogs().length === 1 && ["waters", "trip", "bugs", "log"].every((id) => afterDelete.includes(id)),
     `a Log-screen delete marks Waters, Trip, Bugs and Log stale, not only the Log (${afterDelete.join(", ")})`);
-  assert(/renderScreens\("today", "waters", "trip", "bugs", "log"\);\n    \}\n\n    function syncSubscriptionStatus/.test(html),
+  assert(/renderScreens\("today", "waters", "trip", "bugs", "log"\);\n      if \(edited && activeScreenId\(\) === "log"\) scrollAppTo\([^\n]+\);\n    \}\n\n    function syncSubscriptionStatus/.test(html),
     "a save from the Log screen repaints every screen the journal feeds");
 
   // B6: Worked/Ignore on a fly card marks Trip stale, where the same card is.

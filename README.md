@@ -181,7 +181,10 @@ already big enough is untouched. The DOM suite measures every button, link,
 select, input and summary on all six screens at 320, 390, 430 and 768pt, with
 Pro on so the gated controls are measured too, and fails on anything under 44pt.
 A control whose visual size must stay small extends its hit area with an
-absolutely positioned `::after`, as `.toggle` does.
+absolutely positioned `::after`, as `.toggle` and the water card's
+**Use location** button do. The sweep seeds a journal first, with one Delete
+armed: an empty Log screen has only example cards, which have no buttons, and
+that is how a 49x31 Edit and a 64x31 Delete went unmeasured.
 
 ## Landing on what changed
 
@@ -211,6 +214,22 @@ dropped and a fresh one is built for the requested water; a form with a draft
 in it keeps everything the angler typed and moves to the requested water,
 taking that water's default fly only if the fly field still held the old
 default. The form's water decides the catch's `waterId` and its readings.
+
+- **Delete takes two taps.** The first turns that card's button into "Tap
+  again to delete"; a tap anywhere else, leaving the Log screen, or five
+  seconds puts it back. The armed catch is held by identity
+  (`logDeleteConfirm`), never by index, and arming or disarming patches the
+  buttons already on screen (`syncLogDeleteButtons`) instead of repainting
+  the list, so an open form keeps its draft and the keyboard.
+- **Only the Save button saves.** Return in a single-line field of the catch
+  form moves to the next field ("next" on the keyboard; "done" on Time puts
+  the keyboard away). Count is saved as a whole number from 1 to 99 and length
+  as 1 to 60 inches or blank (`normalizeCatchCount`, `normalizeCatchLength`);
+  every total counts an older entry with an impossible count as one catch
+  (`fishInEntry`). A catch with no time keeps none through an edit and prints
+  its date alone.
+- **Update lands on the catch.** After an edit the page holding that card
+  stays rendered and the list scrolls to it (`scrollAppTo`).
 
 ## Snap a bug is photo-assisted, not photo recognition
 
@@ -268,6 +287,20 @@ A source that could not be read contributes nothing and is named nowhere. There
 is no fallback prose, and there must never be again: the app used to run keyword
 extraction over its own placeholder text and credit the result to organizations
 the device never contacted.
+
+`passagesByWater` decides which text is about which water. A water named in a
+paragraph owns the rest of that paragraph, up to the next water named in it. A
+water named in a heading-like line - short, no full stop, no verb:
+`<h3>Crooked River</h3>`, or a bold `CROOKED RIVER: redband trout` lead-in -
+owns the blocks under it until a block names another water or the next
+heading-like line starts something else. The waters of a list ("Lake Billy
+Chinook, Haystack Reservoir, and Ochoco Reservoir are good options") share what
+is said of the list. Being named is still not a report: a passage with no
+fishing content yields nothing. `scripts/fixtures/odfw-central-zone-report-2026-11-28.html`
+is a trimmed copy of the weekly page as ODFW served it that day - a short
+bulleted summary, no per-water headings - and the behaviour suite parses it, so
+a change to the parser is checked against the real page as well as against
+invented markup. Refresh the fixture when the page's layout changes.
 
 ## Plan the week
 
@@ -476,7 +509,9 @@ characters, and every fly view escapes it.
 ## On the water
 
 Trip > **On the water** is the field view: 64pt-plus targets, black on white
-for sun, a live prime-window countdown, one-tap **Fish on!** with Undo and Add
+for sun, a live prime-window countdown (its start and end are built from
+Oregon's wall clock by `pacificInstant`, so it is right on the two days a year
+the clocks change), one-tap **Fish on!** with Undo and Add
 details directly under it, "Next fly to try" with **Not working - next fly**,
 readings with provenance, **Which water am I on?**, and a short Regulations
 block last. The DOM suite holds **Fish on!** wholly above the tab bar at
@@ -540,7 +575,10 @@ idempotent on `watchId`, keeps the journal's index semantics, and re-dates each
 catch with the journal's own Pacific formatters. Both the iPhone
 (`watch-acked-ids.json`) and the page (`riseWatchAcked.v1`) remember which ids
 were acknowledged, so a catch the angler deleted on the phone is acknowledged
-again, never re-inserted, when the Watch resends it. An acknowledgement the
+again, never re-inserted, when the Watch resends it. The page's ack list holds
+500 ids, so deleting a Watch catch in the journal also records a tombstone
+(`riseWatchDeleted.v1`, the newest 2,000): the catch stays deleted after its
+acknowledgement has rolled out of that list. An acknowledgement the
 iPhone could not send yet is kept and sent at the next activation; the Watch
 resends a catch the iPhone has not confirmed for a day. A file that only failed
 to *read* is never set aside or overwritten.
@@ -564,7 +602,11 @@ contract and the device test checklist. None of the Swift has been compiled.
 ## What Pro unlocks
 
 `proAccessActive` gates flow history, the rating breakdown, the staged fish
-plan, and the hatch ID assistant. The paywall copy, the App Store description,
+plan, and the hatch ID assistant. The breakdown has a row for everything the
+paywall names - season, time of day, flow, temperature, wind and forecast - on
+rivers and lakes alike, and the wind and forecast rows state the adjustment
+`fishScore` made ("Over 18 mph: -0.25", "Cloud cover: +0.2") or that an
+unmeasured value moved nothing. The paywall copy, the App Store description,
 and the subscription product descriptions must not claim anything beyond what is
 gated. The week planner and alerts for saved waters are free, so the release
 checks fail on the word "alert" in the store description or a subscription
