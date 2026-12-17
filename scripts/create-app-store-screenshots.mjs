@@ -281,7 +281,7 @@ const screenshotJs = `
           status: "ready",
           meta: liveMetaFor(water),
           updatedAt: zonedTimeLabel(new Date(now - 20 * 60000)),
-          usgs: { site: liveMetaFor(water).usgs, flow: flow.toLocaleString("en-US") + " cfs", waterTemp: waterTemp + " F", observedAt: iso(30 * 60000), url: "" },
+          usgs: { site: gaugeSite(liveMetaFor(water)), flow: flow.toLocaleString("en-US") + " cfs", waterTemp: liveMetaFor(water).owrd ? null : waterTemp + " F", observedAt: iso(30 * 60000), url: "" },
           nws: { air: air + " F", wind, forecast, observedAt: forecastAt, url: "" },
           errors: []
         }, "daily-open", { cachedAt: iso(20 * 60000) });

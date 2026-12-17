@@ -53,96 +53,8 @@ function group(name) {
 /* Minimal DOM                                                         */
 /* ------------------------------------------------------------------ */
 
-function makeElement(id = "") {
-  const element = {
-    id,
-    dataset: {},
-    style: {},
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      toggle(name, force) { force ? this._set.add(name) : this._set.delete(name); },
-      contains(name) { return this._set.has(name); }
-    },
-    innerHTML: "",
-    children: [],
-    addEventListener() {},
-    removeEventListener() {},
-    setAttribute() {},
-    getAttribute() { return null; },
-    appendChild() {},
-    removeChild() {},
-    scrollIntoView() {},
-    click() {},
-    scrollTop: 0,
-    // Nothing here has a layout, so every box is at the origin. Enough for the
-    // scroll helpers to run; where a scroll position actually matters it is
-    // measured in real Chromium by scripts/test-app-dom.mjs.
-    getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    getContext() { return null; }
-  };
-  return element;
-}
-
-const elements = new Map();
-function elementFor(key) {
-  if (!elements.has(key)) elements.set(key, makeElement(String(key).replace(/^#/, "")));
-  return elements.get(key);
-}
-
-// The single active screen, so activeScreenId() has something to find.
-const activeView = makeElement("today");
-activeView.classList.add("active");
-
-const document = {
-  querySelector(selector) {
-    if (selector === ".view.active") return activeView;
-    return elementFor(selector);
-  },
-  querySelectorAll() { return []; },
-  createElement(tag) { return makeElement(tag); },
-  addEventListener() {},
-  body: makeElement("body"),
-  documentElement: makeElement("html")
-};
-
-const storage = new Map();
-const localStorage = {
-  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
-  setItem(key, value) { storage.set(key, String(value)); },
-  removeItem(key) { storage.delete(key); },
-  clear() { storage.clear(); }
-};
-
-const context = {
-  console,
-  document,
-  localStorage,
-  navigator: { onLine: true, geolocation: { getCurrentPosition() {} } },
-  setTimeout,
-  clearTimeout,
-  setInterval: () => 0,
-  clearInterval,
-  Intl,
-  Date,
-  Math,
-  JSON,
-  URL: { createObjectURL: () => "blob:stub", revokeObjectURL() {} },
-  Blob: class { constructor(parts) { this.parts = parts; } },
-  FileReader: class { readAsDataURL() {} },
-  Image: class {},
-  fetch: () => Promise.reject(new Error("network disabled in tests")),
-  AbortController: class { constructor() { this.signal = {}; } abort() {} },
-  addEventListener() {},
-  removeEventListener() {},
-  scrollTo() {},
-  webkit: undefined
-};
-context.window = context;
-context.globalThis = context;
+import { headlessApp } from "./lib/headless-app.mjs";
+const {context, storage, localStorage, document, activeView, elementFor, elements, makeElement} = headlessApp();
 
 /* ------------------------------------------------------------------ */
 /* Evaluate the app script                                             */
@@ -321,8 +233,11 @@ assert(app.clarityFor(ungauged).measured === false, "clarity never claims to be 
 assert(!/\d+"/.test(app.clarityFor(ungauged).inches), "clarity no longer invents inch readings");
 
 group("Coordinates (#5)");
-const missingCoords = app.waters.filter((water) => !app.waterCoordinates[water.id]);
-assert(missingCoords.length === 0, `every water has coordinates (missing: ${missingCoords.map((w) => w.id).join(", ") || "none"})`);
+const unmapped = vm.runInContext("unmappedWaterIds", context);
+const missingCoords = app.waters.filter((water) => !unmapped.has(water.id) && !app.waterCoordinates[water.id]);
+assert([...unmapped].sort().join(",") === "elkhorn-lake,hat-rock-pond,shelvock-pond" &&
+  [...unmapped].every(id => !app.waterCoordinates[id]), "unconfirmed guide entries have no location or forecast target");
+assert(missingCoords.length === 0, `every mapped water has coordinates (missing: ${missingCoords.map((w) => w.id).join(", ") || "none"})`);
 const duplicated = Object.keys(app.liveSources).filter((id) => "lat" in app.liveSources[id] || "lon" in app.liveSources[id]);
 assert(duplicated.length === 0, `liveSources holds no second copy of any coordinate (found: ${duplicated.join(", ") || "none"})`);
 
@@ -809,7 +724,46 @@ group("A gauge with no data is not a measurement (#3 round six)");
   const mixed = await app.fetchUsgsReport({ usgs: "14087400" });
   assert(mixed.flow === "4,160 cfs" && app.flowFromText(mixed.flow) === 4160, `flow round-trips in any locale (${mixed.flow})`);
   assert(mixed.waterTemp === null, `a three-week-old temperature is not current (${mixed.waterTemp})`);
+  const oldTemp = hoursAgo(11);
+  context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [
+    series("00060", "225", now), series("00010", "12", oldTemp)
+  ] } });
+  const pair = await app.fetchUsgsReport({ usgs: "14080500" });
+  context.recordFlowSample("crooked", { usgs: pair });
+  context.recordFlowSample("crooked", { usgs: { flow: "100 cfs", observedAt: hoursAgo(12) } });
+  assert(context.flowHistoryFor("crooked").length === 1, "a late older sample does not reverse the chart");
+  assert(context.flowHistoryFor("crooked").at(-1)?.t === now, "flow history uses the flow observation, even with an older temperature");
+  context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [series("00060", "225", hoursAgo(-24))] } });
+  assert(await app.fetchUsgsReport({ usgs: "14080500" }).then(() => false, () => true), "reject a gauge reading dated tomorrow");
   context.fetchJsonWithTimeout = realFetch;
+}
+
+group("Oregon-operated gauges use instantaneous flow on the correct river reach");
+{
+  const page = "Station ID: <b>14080500</b> Mean Daily Flow: 51 cfs @ 12/13/2026 <td>Instantaneous Flow: </td><td>46.0 cfs</td><td> @ 12/14/2026 16:30</td>";
+  const at = Date.parse("2026-12-15T01:30:00Z");
+  const parse = (text) => context.parseOregonFlow(text, "14080500", at);
+  const reading = parse(page);
+  assert(reading?.flow === "46 cfs" && reading.observedAt === "2026-12-15T00:30:00.000Z" && reading.waterTemp === null, "use the instantaneous flow and Pacific reading time, without inventing temperature");
+  assert(!parse(page.replace("14080500", "14070500")) && !parse(page.replace("46.0", "-1")) && !parse(page.replace("Instantaneous Flow", "Instantaneous Stage")), "reject a different site, negative flow or stage only");
+  assert(!parse(page.replace("12/14", "12/12")) && !parse(page.replace("12/14", "12/18")) && !parse(page.replace("16:30","16:75")), "reject old, future and malformed observations");
+  assert(app.liveSources["upper-deschutes"].owrd === "14064500" && app.liveSources["middle-deschutes"].owrd === "14070500" &&
+    app.liveSources.crooked.owrd === "14080500" && app.liveSources["fall-river"].owrd === "14057500", "each reach uses its Oregon station");
+  localStorage.setItem("riseWaterReports.v1", JSON.stringify({ byWater: {
+    "middle-deschutes": { cachedAt: hoursAgo(1), usgs: { site: "14092500", flow: "3920 cfs" } }
+  } }));
+  assert(!context.readWaterCache().byWater["middle-deschutes"], "a Madras reading cannot be restored as Middle Deschutes flow");
+}
+
+group("Cached reports must have a usable age");
+{
+  localStorage.setItem("riseWaterReports.v1", JSON.stringify({ byWater: {
+    crooked: { cachedAt: "unknown", usgs: { flow: "235 cfs" } },
+    metolius: { nws: { wind: "6 mph" } }
+  } }));
+  assert(!Object.keys(context.readWaterCache().byWater).length, "undated disk entries cannot stay fresh indefinitely");
+  assert(app.reportFreshness({ cachedAt: hoursAgo(2), usgs: { observedAt: hoursAgo(13) } }) === "stale",
+    "a reading fetched at age 11 hours is stale two hours later, including on an older install");
 }
 
 /* ------------------------------------------------------------------ */
@@ -928,7 +882,7 @@ group("Audit 2026-11-18: names are not cues, and a hatch is counted once");
 group("Audit 2026-11-18: readings keep their real age");
 {
   const crooked = app.waters.find((water) => water.id === "crooked");
-  const realUsgs = context.fetchUsgsReport;
+  const realUsgs = context.fetchGaugeReport;
   const realNws = context.fetchNwsReport;
   const elevenHoursAgo = new Date(Date.now() - 11 * 3600000).toISOString();
   const previous = {
@@ -937,7 +891,7 @@ group("Audit 2026-11-18: readings keep their real age");
   };
   app.liveReports.byWater.crooked = previous;
   const samplesBefore = context.flowHistoryFor("crooked").length;
-  context.fetchUsgsReport = async () => { throw new Error("USGS timeout"); };
+  context.fetchGaugeReport = async () => { throw new Error("USGS timeout"); };
   context.fetchNwsReport = async () => ({ air: "60 F", wind: "6 mph W", forecast: "Sunny", observedAt: null, url: "" });
   const ok = await context.refreshLiveReportOnce(crooked, { render: false });
   const carried = app.liveReports.byWater.crooked;
@@ -947,7 +901,10 @@ group("Audit 2026-11-18: readings keep their real age");
   app.liveReports.byWater.crooked = { ...carried, cachedAt: new Date(Date.now() - 13 * 3600000).toISOString() };
   await context.refreshLiveReportOnce(crooked, { render: false });
   assert(!app.liveReports.byWater.crooked.usgs, "once that age passes the fresh window it is no longer carried");
-  context.fetchUsgsReport = realUsgs;
+  context.fetchGaugeReport = async () => previous.usgs;
+  await context.refreshLiveReportOnce(crooked, { render: false });
+  assert(app.liveReports.byWater.crooked.cachedAt === elevenHoursAgo, "re-fetching the same observation does not reset its age");
+  context.fetchGaugeReport = realUsgs;
   context.fetchNwsReport = realNws;
   delete app.liveReports.byWater.crooked;
 
@@ -1790,7 +1747,7 @@ group("Apple Watch: the trip pack carries readings with their provenance");
   assert(savedOrder === "hosmer,whychus" && byId.hosmer.saved && byId.whychus.saved, `saved waters follow home (${pack.waters.map((item) => item.id).join(", ")})`);
   assert(pack.waters.some((item) => item.topPick), "today's top pick is in the pack");
   assert(JSON.stringify(pack.species) === JSON.stringify(app.nativeFish), "the Watch's species list is the app's list");
-  assert(crookedPack.usgsSite === "14080500" && byId.hosmer.usgsSite === null, "a gauged water carries its USGS site, a lake carries none");
+  assert(crookedPack.usgsSite === null && byId.hosmer.usgsSite === null, "the USGS-only Watch fetch never queries an Oregon-operated gauge or a lake");
   assert(crookedPack.lat === app.waterCoordinates.crooked.lat && crookedPack.lon === app.waterCoordinates.crooked.lon, "coordinates come from waterCoordinates");
   assert(crookedPack.score === Number(context.fishScore(water("crooked"))) && crookedPack.scoreSource === context.scoreSourceLabel(water("crooked")),
     `the score and its honest source label are the app's own (${crookedPack.score}, ${crookedPack.scoreSource})`);
@@ -1799,7 +1756,7 @@ group("Apple Watch: the trip pack carries readings with their provenance");
     `the prime window is today's Pacific hours (${JSON.stringify(crookedPack.primeWindow)})`);
   assert(crookedPack.flow.value === "240 cfs" && crookedPack.flow.source === "measured", `a fresh gauge reading is measured (${JSON.stringify(crookedPack.flow)})`);
   assert(crookedPack.flow.observedAt === app.liveReports.byWater.crooked.usgs.observedAt && crookedPack.flow.cachedAt === app.liveReports.byWater.crooked.cachedAt,
-    "and carries when USGS took it and when it was cached");
+    "and carries when the gauge took it and when it was cached");
   assert(crookedPack.temp.value === "53 F" && crookedPack.temp.source === "measured", "the water temperature travels the same way");
   assert(crookedPack.flow.reference === water("crooked").flow, "the seasonal value travels as the fallback, labelled as such");
   assert(byId.hosmer.flow.source === "reference" && byId.hosmer.flow.observedAt === null && byId.hosmer.flow.cachedAt === null,
@@ -1837,6 +1794,7 @@ group("Apple Watch: the trip pack carries readings with their provenance");
   const capped = context.buildWatchPack(new Date());
   assert(capped.waters.length === 10 && capped.waters[0].id === "crooked", `the pack is capped at ten waters, home still first (${capped.waters.length})`);
   assert(JSON.parse(JSON.stringify(capped)).waters.length === 10, "and survives JSON");
+  assert(capped.waters.some(w => w.topPick), "a full pack still includes today's top pick");
 
   [...app.savedWatersNow()].forEach((id) => context.toggleSavedWater(id));
   savedBefore.forEach((id) => context.toggleSavedWater(id));
@@ -2256,6 +2214,14 @@ group("Audit round 2 (D14): recommendation reasons quote only usable, measured r
   assert(/too old/.test(reason), "and the reason says why");
   app.liveReports.byWater[hosmer.id] = { status: "ready", fromCache: true, cachedAt: old, usgs: {}, nws: { forecast: "Cloudy", wind: "20 mph" } };
   assert(/^Low light and edges/.test(context.flyRecommendationReason(hosmer, "Balanced Leech #10")), "an expired forecast's wind does not pick the wind-lane reason");
+  assert(context.primeWindowHours(hosmer) !== null, "expired high winds no longer suppress the lake's prime window");
+  assert(context.confidenceForWater(hosmer) !== "Mixed reports", "an expired forecast adds no confidence");
+  const priorCache = app.liveReports.cache;
+  app.liveReports.cache = { localIntel: { updatedAt: old, byWater: { hosmer: { scoreBoost: .5, sources: ["ODFW"] } } } };
+  app.liveReports.cache.byWater = { hosmer: app.liveReports.byWater.hosmer };
+  assert(context.cachedWaterCount() === 0, "a fully expired cache no longer claims to be offline-ready");
+  assert(!context.localIntelForWater(hosmer).scoreBoost, "intel that expires while the app is open stops affecting scores");
+  app.liveReports.cache = priorCache;
   delete app.liveReports.byWater[hosmer.id];
   const seedWind = hosmer.wind;
   hosmer.wind = "15 mph W";
@@ -2506,6 +2472,19 @@ group("Round 3 (V5): a refused location request says so where the button is, and
   context.requestUserLocation();
   pending.failure({ code: 3 });
   assert(run("waterSortMode") === "Best", "an expired saved location does not");
+  assert(context.distanceLabel(app.waters[0]) === "", "a failed refresh leaves no distances from a location that expired in memory");
+  const before = pending;
+  action("[data-water-sort]")({ dataset: { waterSort: "Near" } });
+  assert(pending !== before, "Near Me asks again when the fix has expired");
+  action("[data-water-sort]")({ dataset: { waterSort: "Best" } });
+  pending.success({ coords: { latitude: 44.3, longitude: -121.2, accuracy: 20 } });
+  assert(run("waterSortMode") === "Best" && run("locationStatus") !== "loading", "a late GPS fix cannot override a newer Best selection");
+  context.requestUserLocation();
+  const older = pending;
+  context.requestUserLocation();
+  pending.success({ coords: { latitude: 44.5, longitude: -121, accuracy: 20 } });
+  older.failure({});
+  assert(run("locationStatus") === "ready" && run("userLocation.lat") === 44.5, "a late failure cannot replace a newer successful fix");
   context.navigator.geolocation = undefined;
   run("userLocation = null; waterSortMode = 'Near'; locationStatus = 'idle'");
   context.requestUserLocation();
@@ -2575,6 +2554,9 @@ group("Round 3 (V6): the rating breakdown has the wind and forecast rows the pay
     `between the two bands is "no change", 0.25 under the chop band (${row(hosmer, "Wind lanes")[2]}; ${app.fishScore(hosmer)} vs ${chop})`);
   app.liveReports.byWater.hosmer = report("15 mph W", "Sunny");
   const breezy = Number(app.fishScore(hosmer));
+  app.liveReports.byWater.hosmer = report("8 to 20 mph W", "Sunny");
+  assert(row(hosmer, "Wind lanes")[2] === "Over 16 mph: -0.55" && !context.primeWindowHours(hosmer),
+    "the live score, breakdown and lake window use the top end of the same wind range as the planner");
   app.liveReports.byWater.hosmer = report("20 mph W", "Sunny");
   assert(row(hosmer, "Wind lanes")[2] === "Over 16 mph: -0.55" && Math.abs((Number(app.fishScore(hosmer)) - breezy) - (-.55)) <= .051,
     `over 16 mph is -0.55, as it scores (${breezy} -> ${app.fishScore(hosmer)})`);
@@ -2757,6 +2739,7 @@ group("Round 3 (V15): a missing reading is not a reading of zero");
   assert((await nws(period(null))).air === null, "a null NWS temperature is no air temperature, not \"0 F\"");
   assert((await nws(period(""))).air === null && (await nws(period(undefined))).air === null, "nor is a blank or missing one");
   assert((await nws(period(0))).air === "0 F" && (await nws(period(71.4))).air === "71 F", "a real 0 F and a real 71 F are still read");
+  assert((await nws(period(10, { temperatureUnit: "C" }))).air === "50 F", "live weather converts Celsius as the planner does");
   assert((await nws(period(null))).wind === "8 mph W", "the rest of the period is still used");
   assert(/no forecast/i.test(await nws({ temperature: null, windSpeed: null, shortForecast: null })), "a period with nothing in it is still not a forecast");
   context.nwsForecastUrlFor = realUrl;
@@ -2781,6 +2764,17 @@ group("Round 3 (V15): a missing reading is not a reading of zero");
   context.fetchJsonWithTimeout = async () => ({ value: { timeSeries: [series("00060", "0"), series("00010", "12")] } });
   assert((await app.fetchUsgsReport({ usgs: "14087400" })).flow === "0 cfs", "a gauge that really reads 0 cfs still says so");
   context.fetchJsonWithTimeout = realJson;
+}
+
+group("Journal summary counts fish on named flies and groups trips by Oregon date");
+{
+  const entry = { loggedAt: "2026-06-21T18:00:00Z", date: "Jun 21, 2026", waterId: "crooked", waterName: "Crooked River" };
+  app.setLogs([{ ...entry, fly: "BWO" }, { ...entry, fly: "BWO" },
+    { ...entry, date: "21 juin 2026", fly: "Zebra Midge #18", count: "5" }, { ...entry, fly: "", count: "12" }]);
+  context.renderLog();
+  const summary = elementFor("#log").innerHTML;
+  assert(summary.includes("<strong>Midge</strong><span>Top Fly"), "five fish beat two single catches and blank fly names do not compete");
+  assert(summary.includes("<strong>1</strong><span>Trips"), "changing the device language does not split a trip");
 }
 
 group("Round 3 (V16, V17): count and length are bounded, and a blank time stays blank");
@@ -3031,6 +3025,16 @@ group("Audit round 2, batch 2: the journal, On the water and Snap a bug");
   context.locateOnWater();
   pending.success(fix(15));
   assert(run("activeWater") === "metolius" && /You look to be on/.test(run("onWaterNotice")), "a precise fix still finds the water");
+  context.saveActiveWater("crooked");
+  assert(!run("onWaterNotice"), "switching waters clears the previous river's GPS notice");
+  context.locateOnWater();
+  context.saveActiveWater("lower-deschutes");
+  pending.success(fix(15));
+  assert(run("activeWater") === "lower-deschutes" && !run("onWaterLocating"), "a manual choice wins over an outstanding on-water GPS request");
+  run("lastFishOnAt = 0; fishOn('lower-deschutes', 'BWO')");
+  context.saveActiveWater("crooked");
+  assert(!context.onWaterMarkup(crooked).includes("data-fish-on-details"), "a different river cannot display the previous catch's edit and undo controls");
+  run("clearFishOnUndo(); lastFishOnAt = 0; lastFishOnEntry = null");
   context.closeOnWater();
   context.navigator.geolocation = geolocation;
   run("saveActiveWater('crooked')");
@@ -3450,6 +3454,21 @@ group("Test quality (T5.2): the planner covers eight waters, reuses a forecast f
   assert(context.plannerForecastFresh(metolius) === false, "one fetched 6.1 hours ago is not");
   await context.loadPlannerForecasts({ waterList: [metolius], render: false });
   assert(fetched.length === 1 && fetched[0] === daily, `and is fetched again, once (${fetched.length})`);
+  const full = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [
+    "https://api.weather.gov/gridpoints/PDT/" + i + ",60/forecast", { fetchedAt: hoursAgo(10), days: [{ date: today }] }
+  ]));
+  app.setPlannerForecasts({ [daily]: { fetchedAt: hoursAgo(11), days: [{ date: today }] }, ...full });
+  await context.loadPlannerForecasts({ waterList: [metolius], render: false });
+  assert(context.plannerForecastFresh(metolius), "cache eviction retains the just-refreshed grid even if it was inserted first");
+  context.fetchNwsForecast = async () => { throw new Error("HTTP 503"); };
+  await context.loadPlannerForecasts({ waterList: [metolius], force: true, render: false });
+  assert(context.cachedDailyForecastUrl(metolius) === daily, "a temporary NWS failure keeps the grid");
+  assert(!/Nothing is shown/.test(context.plannerStatusLine([context.plannerForWater(metolius)])),
+    "a failed refresh with a saved forecast does not say nothing is shown");
+  context.fetchNwsForecast = async () => { throw new Error("HTTP 404"); };
+  await context.loadPlannerForecasts({ waterList: [metolius], force: true, render: false });
+  assert(context.cachedDailyForecastUrl(metolius) === null, "a retired daily grid is looked up again on the next attempt");
+  app.setNwsGrid(context.nwsGridKey(coords.lat, coords.lon), daily + "/hourly");
   context.fetchNwsForecast = realFetch;
 
   forecastAged(23.9);
@@ -3516,6 +3535,42 @@ group("Test quality (T5.2): forecast text from api.weather.gov is sanitised as i
   assert(!markup.test(report.wind) && !markup.test(report.observedAt) && report.air === "71 F", `and so do the wind and the period time (${report.wind} / ${report.observedAt})`);
   const days = context.plannerDaysFromForecast({ properties: { periods: [{ isDaytime: true, startTime: "2026-06-21T06:00:00-07:00", temperature: 70, windSpeed: "5 mph", shortForecast: hostile }] } });
   assert(days.length === 1 && !markup.test(days[0].forecast), "the week planner's daily forecast is sanitised the same way");
+}
+
+group("Personal catch outlook uses only upcoming windows and current measurements");
+{
+  pinToday("2026-01-21", {hour:10});
+  const run = code => vm.runInContext(code, context);
+  const water = run('waterById("crooked")');
+  const day = {date:"2026-01-21", label:"Wed", forecast:"Sunny", reason:"Sunny", score:6.4, windMph:5};
+  const pick = (changes = {}, hour = 10) => context.catchOutlook({water, days:[{...day,...changes}]},day.date,hour);
+  assert(pick().score === 6.4 && pick().catches === 0, "no history leaves the weather and seasonal score alone");
+  assert(!pick({closure:{}}) && !pick({regulationClosed:true}) && !pick({score:null}), "closed, snowed in and unrated days are excluded");
+  assert(!pick({date:"2026-01-20"}) && !pick({},15), "past dates and passed prime windows are excluded");
+  run('logCache = Array.from({length:5}, () => ({waterId:"crooked", loggedAt:"2025-01-19T20:00:00Z", time:"12 PM", flowSource:"measured", flow:"235 cfs"}))');
+  const personal = pick();
+  assert(personal.score > 6.4 && personal.when === "12 PM–2 PM PT", "month and time matches narrow the window and improve the fit");
+  const report = {status:"ready",cachedAt:new Date().toISOString(),usgs:{flow:"235 cfs",observedAt:new Date().toISOString()}};
+  app.liveReports.byWater.crooked = report;
+  assert(pick().score > personal.score && pick().reasons.some(r => r.includes("matches past catches")), "matching current gauge flow improves today's outlook");
+  assert(pick({date:"2026-01-22"}).score === personal.score, "today's flow never leaks into tomorrow");
+  report.usgs.observedAt = new Date(Date.now() - 18*3600000).toISOString();
+  assert(pick().score === personal.score, "stale measurements are ignored");
+  assert(run('Object.keys(offlineMap.sites).every(id => waterById(id) && offlineMap.sites[id].every(s => Number.isFinite(s.lat) && Number.isFinite(s.lon)))'), "every offline ramp is mapped to a real guide water");
+}
+
+group("Post-build map, watch and planner regressions");
+{
+  pinToday("2026-06-21", {hour:7});
+  const run = code => vm.runInContext(code,context);
+  assert(run('Object.entries(offlineMap.sites).every(([id,sites]) => waterById(id).type !== "Lake" || sites.some(site => milesBetween(waterCoordinates[id],site) <= 4))'), "each lake with access has a ramp within four miles of its guide pin");
+  assert(run('milesBetween(waterCoordinates["deer-lake"], {lat:43.8194,lon:-121.8938}) < .1'), "Deer Lake uses the Deschutes County lake");
+  assert(run('milesBetween(waterCoordinates["rosary-lakes"], {lat:43.6068,lon:-122.0004}) < .1'), "Rosary Lakes use their Oregon GNIS location");
+  const pick = run('catchOutlook({water:waterById("east-lake"),days:[{date:"2026-06-21",score:7,windMph:22,forecast:"Windy"}]},"2026-06-21",7)');
+  assert(pick?.when === "First calm hour", "high daily winds prevent a fixed lake window without an hourly wind");
+  run('savedWaterIds=["hosmer","crooked","hat-rock-pond"];hiddenWaterIds=["hosmer"]');
+  assert(run('watchPackWaters().every(w=>!hiddenWaterIds.includes(w.id) && waterCoordinates[w.id])'), "no hidden or unlocated water enters the Watch pack");
+  assert(run('plannerWaters().every(w=>w.id!=="hat-rock-pond")'), "no forecast for a location that cannot be verified");
 }
 
 group("The suite leaves the app as it launched (state does not leak between groups)");

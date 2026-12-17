@@ -21,7 +21,64 @@
 		0A000001000000000000000D /* RiseNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A000002000000000000000D /* RiseNotifications.swift */; };
 		0A000001000000000000000E /* RiseWatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A000002000000000000000E /* RiseWatchModels.swift */; };
 		0A000001000000000000000F /* RiseWatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A000002000000000000000F /* RiseWatchBridge.swift */; };
+		0E03C644B735471C9F74AA2C /* RiseWatchLocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B725B1AC7FCFA72527ED8B /* RiseWatchLocator.swift */; };
+		13E1928A59C044F8744B93A1 /* RiseWatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64A5636CD30D2D5C138B806 /* RiseWatchViews.swift */; };
+		14ABD21B16AA8F3BC8102367 /* RiseOnWaterLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75CBE27D62BCC524FFAE11A /* RiseOnWaterLiveActivity.swift */; };
+		194E867A990DBCC454A0B6C9 /* RiseWatchConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B57509444F17A97575A0C9 /* RiseWatchConnector.swift */; };
+		2869988E3341743C8E5C8BF7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E8E6BE2B4ED34C511B6BCB28 /* Assets.xcassets */; };
+		40570E818EE237A1D1805F86 /* TheRiseWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 2828FB3F012E8BFF127C4A7D /* TheRiseWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		54B5F85C62205DAF744DE0A2 /* RiseWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20B8EE7C35E856F8E1DDD3F /* RiseWatchApp.swift */; };
+		6737D7579E5BE6ACBB5BBF18 /* RiseLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 726E372B1AA2DC025CD17BB9 /* RiseLiveActivityController.swift */; };
+		737EBAE62DC26E9F408D54A6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 83A86708134AE67C5BFDDE7E /* PrivacyInfo.xcprivacy */; };
+		89CEFA65B9F884963600FF5A /* RiseOnWaterAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1C1B7B2BE7DD3FD2FE6FE5 /* RiseOnWaterAttributes.swift */; };
+		8B43F905368BC055ABD4FC32 /* RiseWatchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0B0A4910E7AF7D74E5EE85 /* RiseWatchModel.swift */; };
+		91D758AD89A3D2145F2D31CD /* RiseOnWaterAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1C1B7B2BE7DD3FD2FE6FE5 /* RiseOnWaterAttributes.swift */; };
+		AE74D55B4A384B24F8C11EAC /* RiseWatchLiveFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390D3EC836CD5F3242CA6F38 /* RiseWatchLiveFetch.swift */; };
+		CB93EFD780780F55D6DDD26A /* RiseWatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A000002000000000000000E /* RiseWatchModels.swift */; };
+		E2E17F1FBFE44EEF4DE08019 /* RiseOnWater.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 2A3368F3AB8BAC6B4E09DD96 /* RiseOnWater.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1B1C9E366CF86F46F02DBB13 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0A0000080000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 842A9C2DAC07385E9EAE44A1;
+			remoteInfo = TheRiseWatch;
+		};
+		73BD40F36EE9180D4F4F5E5C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0A0000080000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E2D2ADB2210A8B6DE98FC08;
+			remoteInfo = RiseOnWater;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		3678F6BFC12D0087B3A2B731 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E2E17F1FBFE44EEF4DE08019 /* RiseOnWater.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FB3168DC0BFB72D710C01903 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				40570E818EE237A1D1805F86 /* TheRiseWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0A0000020000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -39,6 +96,23 @@
 		0A000002000000000000000D /* RiseNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiseNotifications.swift; sourceTree = "<group>"; };
 		0A000002000000000000000E /* RiseWatchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiseWatchModels.swift; sourceTree = "<group>"; };
 		0A000002000000000000000F /* RiseWatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiseWatchBridge.swift; sourceTree = "<group>"; };
+		151DF34A6C6BC01503FADA64 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		18B725B1AC7FCFA72527ED8B /* RiseWatchLocator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchLocator.swift; sourceTree = "<group>"; };
+		2388D8E2DB65F49249BC5B82 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		2828FB3F012E8BFF127C4A7D /* TheRiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TheRiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2A3368F3AB8BAC6B4E09DD96 /* RiseOnWater.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RiseOnWater.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		390D3EC836CD5F3242CA6F38 /* RiseWatchLiveFetch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchLiveFetch.swift; sourceTree = "<group>"; };
+		43B57509444F17A97575A0C9 /* RiseWatchConnector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchConnector.swift; sourceTree = "<group>"; };
+		5D2D0840413C8343B95270DF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		67F09D673CB7AE1AB502C4E5 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		726E372B1AA2DC025CD17BB9 /* RiseLiveActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseLiveActivityController.swift; sourceTree = "<group>"; };
+		83A86708134AE67C5BFDDE7E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		9B1C1B7B2BE7DD3FD2FE6FE5 /* RiseOnWaterAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseOnWaterAttributes.swift; sourceTree = "<group>"; };
+		B20B8EE7C35E856F8E1DDD3F /* RiseWatchApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchApp.swift; sourceTree = "<group>"; };
+		BC0B0A4910E7AF7D74E5EE85 /* RiseWatchModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchModel.swift; sourceTree = "<group>"; };
+		D64A5636CD30D2D5C138B806 /* RiseWatchViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseWatchViews.swift; sourceTree = "<group>"; };
+		E75CBE27D62BCC524FFAE11A /* RiseOnWaterLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RiseOnWaterLiveActivity.swift; sourceTree = "<group>"; };
+		E8E6BE2B4ED34C511B6BCB28 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +124,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		28C218616824C257ABBA9C17 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E104AA298DF7F7F430F37503 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -58,6 +146,9 @@
 			children = (
 				0A0000040000000000000002 /* TheRise */,
 				0A0000040000000000000003 /* Products */,
+				88CD1D91A302671FB4C68C84 /* Frameworks */,
+				949A071A867C2986A52A6641 /* TheRiseWatch */,
+				E2F4E80A19E5364B28F3ADB3 /* RiseOnWater */,
 			);
 			sourceTree = "<group>";
 		};
@@ -86,8 +177,64 @@
 			isa = PBXGroup;
 			children = (
 				0A0000020000000000000007 /* The Rise.app */,
+				2828FB3F012E8BFF127C4A7D /* TheRiseWatch.app */,
+				2A3368F3AB8BAC6B4E09DD96 /* RiseOnWater.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		80444781293F1D45021E857A /* watchOS */ = {
+			isa = PBXGroup;
+			children = (
+				2388D8E2DB65F49249BC5B82 /* Foundation.framework */,
+			);
+			name = watchOS;
+			sourceTree = "<group>";
+		};
+		88CD1D91A302671FB4C68C84 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				80444781293F1D45021E857A /* watchOS */,
+				AB3A0F4A4077876E7727D9DF /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		949A071A867C2986A52A6641 /* TheRiseWatch */ = {
+			isa = PBXGroup;
+			children = (
+				67F09D673CB7AE1AB502C4E5 /* Info.plist */,
+				B20B8EE7C35E856F8E1DDD3F /* RiseWatchApp.swift */,
+				43B57509444F17A97575A0C9 /* RiseWatchConnector.swift */,
+				390D3EC836CD5F3242CA6F38 /* RiseWatchLiveFetch.swift */,
+				18B725B1AC7FCFA72527ED8B /* RiseWatchLocator.swift */,
+				BC0B0A4910E7AF7D74E5EE85 /* RiseWatchModel.swift */,
+				D64A5636CD30D2D5C138B806 /* RiseWatchViews.swift */,
+				E8E6BE2B4ED34C511B6BCB28 /* Assets.xcassets */,
+				83A86708134AE67C5BFDDE7E /* PrivacyInfo.xcprivacy */,
+			);
+			name = TheRiseWatch;
+			path = "../TheRiseWatch/TheRiseWatch Watch App";
+			sourceTree = "<group>";
+		};
+		AB3A0F4A4077876E7727D9DF /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				5D2D0840413C8343B95270DF /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		E2F4E80A19E5364B28F3ADB3 /* RiseOnWater */ = {
+			isa = PBXGroup;
+			children = (
+				151DF34A6C6BC01503FADA64 /* Info.plist */,
+				726E372B1AA2DC025CD17BB9 /* RiseLiveActivityController.swift */,
+				9B1C1B7B2BE7DD3FD2FE6FE5 /* RiseOnWaterAttributes.swift */,
+				E75CBE27D62BCC524FFAE11A /* RiseOnWaterLiveActivity.swift */,
+			);
+			name = RiseOnWater;
+			path = RiseOnWater;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -100,10 +247,14 @@
 				0A0000060000000000000001 /* Sources */,
 				0A0000030000000000000001 /* Frameworks */,
 				0A0000070000000000000001 /* Resources */,
+				FB3168DC0BFB72D710C01903 /* Embed Watch Content */,
+				3678F6BFC12D0087B3A2B731 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				8809220E740F604C8A0D835A /* PBXTargetDependency */,
+				34CF965C8A678A8B6CCEE587 /* PBXTargetDependency */,
 			);
 			name = TheRise;
 			packageProductDependencies = (
@@ -111,6 +262,40 @@
 			);
 			productName = "The Rise";
 			productReference = 0A0000020000000000000007 /* The Rise.app */;
+			productType = "com.apple.product-type.application";
+		};
+		0E2D2ADB2210A8B6DE98FC08 /* RiseOnWater */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A40DDAA2DADBE2B3A32A657B /* Build configuration list for PBXNativeTarget "RiseOnWater" */;
+			buildPhases = (
+				2C93F9A53AF4977C4C83530A /* Sources */,
+				28C218616824C257ABBA9C17 /* Frameworks */,
+				80A8B09CEAAF68C453D114B9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RiseOnWater;
+			productName = RiseOnWater;
+			productReference = 2A3368F3AB8BAC6B4E09DD96 /* RiseOnWater.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		842A9C2DAC07385E9EAE44A1 /* TheRiseWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 468019D13099757A30D5B5F3 /* Build configuration list for PBXNativeTarget "TheRiseWatch" */;
+			buildPhases = (
+				82753435196B1812DAC97C6C /* Sources */,
+				E104AA298DF7F7F430F37503 /* Frameworks */,
+				501608AFDBFDA3EF50B259F1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TheRiseWatch;
+			productName = TheRiseWatch;
+			productReference = 2828FB3F012E8BFF127C4A7D /* TheRiseWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -145,6 +330,8 @@
 			projectRoot = "";
 			targets = (
 				0A0000050000000000000001 /* TheRise */,
+				842A9C2DAC07385E9EAE44A1 /* TheRiseWatch */,
+				0E2D2ADB2210A8B6DE98FC08 /* RiseOnWater */,
 			);
 		};
 /* End PBXProject section */
@@ -158,6 +345,22 @@
 				0A0000010000000000000004 /* Assets.xcassets in Resources */,
 				0A0000010000000000000005 /* Web in Resources */,
 				0A000001000000000000000B /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		501608AFDBFDA3EF50B259F1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2869988E3341743C8E5C8BF7 /* Assets.xcassets in Resources */,
+				737EBAE62DC26E9F408D54A6 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		80A8B09CEAAF68C453D114B9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -177,10 +380,50 @@
 				0A000001000000000000000D /* RiseNotifications.swift in Sources */,
 				0A000001000000000000000E /* RiseWatchModels.swift in Sources */,
 				0A000001000000000000000F /* RiseWatchBridge.swift in Sources */,
+				6737D7579E5BE6ACBB5BBF18 /* RiseLiveActivityController.swift in Sources */,
+				91D758AD89A3D2145F2D31CD /* RiseOnWaterAttributes.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2C93F9A53AF4977C4C83530A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				89CEFA65B9F884963600FF5A /* RiseOnWaterAttributes.swift in Sources */,
+				14ABD21B16AA8F3BC8102367 /* RiseOnWaterLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		82753435196B1812DAC97C6C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				54B5F85C62205DAF744DE0A2 /* RiseWatchApp.swift in Sources */,
+				194E867A990DBCC454A0B6C9 /* RiseWatchConnector.swift in Sources */,
+				AE74D55B4A384B24F8C11EAC /* RiseWatchLiveFetch.swift in Sources */,
+				0E03C644B735471C9F74AA2C /* RiseWatchLocator.swift in Sources */,
+				8B43F905368BC055ABD4FC32 /* RiseWatchModel.swift in Sources */,
+				13E1928A59C044F8744B93A1 /* RiseWatchViews.swift in Sources */,
+				CB93EFD780780F55D6DDD26A /* RiseWatchModels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		34CF965C8A678A8B6CCEE587 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = RiseOnWater;
+			target = 0E2D2ADB2210A8B6DE98FC08 /* RiseOnWater */;
+			targetProxy = 73BD40F36EE9180D4F4F5E5C /* PBXContainerItemProxy */;
+		};
+		8809220E740F604C8A0D835A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = TheRiseWatch;
+			target = 842A9C2DAC07385E9EAE44A1 /* TheRiseWatch */;
+			targetProxy = 1B1C9E366CF86F46F02DBB13 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0A0000090000000000000001 /* Debug */ = {
@@ -306,7 +549,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 4D2KRG86P2;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -331,7 +574,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 4D2KRG86P2;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -351,6 +594,110 @@
 			};
 			name = Release;
 		};
+		72701AA9C5F6BF82049B0AF6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = 4D2KRG86P2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RiseOnWater/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mattbrown.therise.RiseOnWater;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B7D75127C85C738704A9D034 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = 4D2KRG86P2;
+				INFOPLIST_FILE = "../TheRiseWatch/TheRiseWatch Watch App/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mattbrown.therise.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		CC674F16827B96C5C982C4B2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = 4D2KRG86P2;
+				INFOPLIST_FILE = "../TheRiseWatch/TheRiseWatch Watch App/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mattbrown.therise.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		D6ADBB52E24996C7DE1279C2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 19;
+				DEVELOPMENT_TEAM = 4D2KRG86P2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RiseOnWater/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mattbrown.therise.RiseOnWater;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -368,6 +715,24 @@
 			buildConfigurations = (
 				0A00000A0000000000000001 /* Debug */,
 				0A00000A0000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		468019D13099757A30D5B5F3 /* Build configuration list for PBXNativeTarget "TheRiseWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CC674F16827B96C5C982C4B2 /* Release */,
+				B7D75127C85C738704A9D034 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A40DDAA2DADBE2B3A32A657B /* Build configuration list for PBXNativeTarget "RiseOnWater" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				72701AA9C5F6BF82049B0AF6 /* Release */,
+				D6ADBB52E24996C7DE1279C2 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

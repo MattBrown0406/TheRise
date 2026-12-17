@@ -36,6 +36,7 @@ suite() {
   fi
 }
 
+suite "source monitor fixtures (scripts/test-monitor-sources.mjs)" node scripts/test-monitor-sources.mjs
 suite "app behaviour tests (scripts/test-app-logic.mjs)" node scripts/test-app-logic.mjs
 suite "app behaviour tests on other dates and in other time zones (scripts/test-time-travel.sh)" bash scripts/test-time-travel.sh
 suite "real-DOM tests (scripts/test-app-dom.mjs)" node scripts/test-app-dom.mjs

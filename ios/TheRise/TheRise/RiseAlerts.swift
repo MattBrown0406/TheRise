@@ -22,7 +22,7 @@ struct RiseGreatDayRule: Codable, Equatable {
 struct RiseAlertRule: Codable, Equatable {
     var waterId: String
     var waterName: String
-    /// USGS site number; empty for a water with no gauge.
+    /// Station number; empty for a water with no gauge.
     var site: String
     var flow: RiseFlowRule?
     var greatDay: RiseGreatDayRule?
@@ -232,6 +232,46 @@ enum RiseAlerts {
         return state.filter { live.contains($0.key) }
     }
 
+    // MARK: Oregon Water Resources Department
+
+    // Match liveSources in the page. Resolve by water so even a background
+    // check before the first launch after an upgrade uses the right reach.
+    static let oregonSites = [
+        "middle-deschutes": "14070500", "upper-deschutes": "14064500",
+        "crooked": "14080500", "fall-river": "14057500"
+    ]
+
+    static func oregonURL(site: String) -> URL? {
+        guard oregonSites.values.contains(site) else { return nil }
+        return URL(string: "https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/display_hydro_graph.aspx?station_nbr=\(site)")
+    }
+
+    /// Match the station and instantaneous discharge including its timestamp.
+    /// A daily average, a stage, or a changed page layout gives no alert.
+    static func parseOregonFlow(_ data: Data, site: String, now: Date = Date()) -> RiseFlowReading? {
+        let text = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: #"<[^>]*>|&nbsp;"#, with: " ", options: [.regularExpression, .caseInsensitive])
+        func fields(_ pattern: String) -> [String] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return [] }
+            return (1..<match.numberOfRanges).compactMap { index in
+                Range(match.range(at: index), in: text).map { String(text[$0]) }
+            }
+        }
+        guard fields(#"Station ID:\s*(\d+)\b"#) == [site] else { return nil }
+        let flow = fields(#"Instantaneous Flow:\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s+cfs\s+@\s+(\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2})\b"#)
+        guard flow.count == 2, let cfs = Double(flow[0].replacingOccurrences(of: ",", with: "")), cfs.isFinite else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = pacific
+        formatter.dateFormat = "M/d/yyyy H:mm"
+        formatter.isLenient = false
+        guard let date = formatter.date(from: flow[1]) else { return nil }
+        let age = now.timeIntervalSince(date) / 3600
+        guard age >= -1, age <= maxReadingAgeHours else { return nil }
+        return RiseFlowReading(cfs: cfs, observedAt: date)
+    }
+
     // MARK: USGS
 
     /// The same request shape the web layer uses, discharge only.
@@ -389,11 +429,12 @@ enum RiseAlerts {
     }
 
     static func flowNotification(rule: RiseAlertRule, flow: RiseFlowRule, reading: RiseFlowReading) -> RisePlannedNotification {
-        RisePlannedNotification(
+        let provider = oregonSites[rule.waterId] == nil ? "USGS" : "OWRD"
+        return RisePlannedNotification(
             identifier: "flow.\(rule.waterId).\(pacificDayKey(reading.observedAt))",
             fireDate: reading.observedAt,
             title: "\(rule.waterName) is in your range",
-            body: "USGS measured \(formatCfs(reading.cfs)) cfs at \(pacificTimeLabel(reading.observedAt)). Your range is \(formatCfs(flow.min))-\(formatCfs(flow.max)) cfs. Check conditions and regulations before you go."
+            body: "\(provider) measured \(formatCfs(reading.cfs)) cfs at \(pacificTimeLabel(reading.observedAt)). Your range is \(formatCfs(flow.min))-\(formatCfs(flow.max)) cfs. Check conditions and regulations before you go."
         )
     }
 

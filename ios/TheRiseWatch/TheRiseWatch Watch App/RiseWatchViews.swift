@@ -1,10 +1,3 @@
-// UNCOMPILED. Written for the watchOS 10 SDK in Swift 5 mode; see
-// docs/watch-app.md.
-//
-// Wet, cold hands in sun or rain: big targets (the main buttons are 56-80pt
-// tall and full width), high contrast, short words, nothing that needs a
-// precise tap. Every reading is printed with its provenance and age.
-
 import SwiftUI
 
 // MARK: - Style
@@ -56,7 +49,8 @@ struct RiseEmptyPackView: View {
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 34))
                     .accessibilityHidden(true)
-                Text("Open The Rise on your iPhone once to send today's waters.")
+                Text(model.pack == nil ? "Open The Rise on your iPhone once to send today's waters."
+                     : "Show a mapped water on your iPhone to update this list.")
                     .font(.headline)
                     .multilineTextAlignment(.center)
                 Text("After that this Watch keeps them, and works with the phone left behind.")
@@ -510,17 +504,18 @@ struct RiseCatchDetailsView: View {
 
     private var speciesStep: some View {
         List {
+            if let problem = model.detailsError {
+                Text(problem).foregroundStyle(RiseWatchColors.warning)
+            }
             ForEach(species, id: \.self) { name in
                 Button(name) {
-                    model.saveDetails(entry.watchId, length: length, species: name)
-                    dismiss()
+                    if model.saveDetails(entry.watchId, length: length, species: name) { dismiss() }
                 }
                 .font(.headline)
                 .frame(minHeight: 48)
             }
             Button("Skip species") {
-                model.saveDetails(entry.watchId, length: length, species: nil)
-                dismiss()
+                if model.saveDetails(entry.watchId, length: length, species: nil) { dismiss() }
             }
             .font(.headline)
             .frame(minHeight: 48)

@@ -46,6 +46,7 @@ final class RiseWatchBridge: NSObject, WCSessionDelegate {
     /// system considers done is not lost for this run of the app.
     private var unsavedIncoming: [RiseWatchCatch] = []
     private var latestPackContext: [String: Any]?
+    private var packRetryNeeded = false
     /// The acknowledgement log, once read. While the file could not be read
     /// (`ackLogOwned` false) changes are kept here and merged in, never
     /// written over the file.
@@ -98,6 +99,7 @@ final class RiseWatchBridge: NSObject, WCSessionDelegate {
     func appDidBecomeActive() {
         deliverPendingToPage()
         queue.async { [weak self] in
+            if self?.packRetryNeeded == true { self?.pushPackIfPossible() }
             self?.flushAcknowledgements()
         }
     }
@@ -262,7 +264,9 @@ final class RiseWatchBridge: NSObject, WCSessionDelegate {
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
         do {
             try session.updateApplicationContext(context)
+            packRetryNeeded = false
         } catch {
+            packRetryNeeded = true
             // Latest wins: the next change, or the next activation, sends it again.
         }
     }
@@ -296,6 +300,19 @@ final class RiseWatchBridge: NSObject, WCSessionDelegate {
         guard session.isReachable else { return }
         queue.async { [weak self] in
             self?.flushAcknowledgements()
+        }
+    }
+
+    // A queued acknowledgement can still fail after handoff. Restore the
+    // debt for the next activation rather than spin on a failing transfer.
+    func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
+        guard error != nil else { return }
+        let ids = RiseWatchTransfer.savedIds(fromUserInfo: userInfoTransfer.userInfo)
+        guard !ids.isEmpty else { return }
+        queue.sync {
+            var log = loadAckLog()
+            log.record(ids)
+            storeAckLog(log)
         }
     }
 

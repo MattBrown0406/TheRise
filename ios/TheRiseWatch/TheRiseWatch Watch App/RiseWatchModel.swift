@@ -1,10 +1,3 @@
-// UNCOMPILED. Written for the watchOS 10 SDK in Swift 5 mode; see
-// docs/watch-app.md. Every rule this file applies - provenance, Oregon's
-// clock, the queue, nearest water, USGS parsing - lives in
-// RiseWatchModels.swift, which is Foundation-only and tested by
-// scripts/test-rise-store.sh. This file only holds state and carries the
-// decisions out.
-
 import Foundation
 import SwiftUI
 import WatchKit
@@ -295,25 +288,33 @@ final class RiseWatchModel: ObservableObject {
         detailsFor = queue.item(entry.watchId)?.entry
     }
 
-    func saveDetails(_ watchId: String, length: Double, species: String?) {
+    func saveDetails(_ watchId: String, length: Double, species: String?) -> Bool {
         var next = queue
         let lengthText = RiseWatchCatch.lengthText(length)
         let edited = next.editDraft(watchId) { entry in
             if !lengthText.isEmpty { entry.length = lengthText }
             if let species = species { entry.fish = species }
         }
-        detailsFor = nil
         guard edited else {
+            detailsFor = nil
             // Already sealed and on its way: say so rather than close silently.
             detailsError = "That catch was already sent without these details. Add length and species on your iPhone."
             WKInterfaceDevice.current().play(.failure)
             sendQueued()
-            return
+            return true
         }
         next.seal([watchId])
-        guard persist(next) else { return }
+        guard persist(next) else {
+            // Dismissing now would seal the original draft without the edits.
+            detailsError = saveError ?? "Could not save details. Please try again."
+            WKInterfaceDevice.current().play(.failure)
+            return false
+        }
+        detailsError = nil
+        detailsFor = nil
         if lastCatch?.watchId == watchId { lastCatch = next.item(watchId)?.entry }
         sendQueued()
+        return true
     }
 
     /// The details sheet was dismissed, by Save or by the angler swiping it

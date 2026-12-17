@@ -1,0 +1,26 @@
+name: Fishing data health
+on:
+  schedule:
+    - cron: '23 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test-monitor-sources.mjs
+      - run: node scripts/monitor-sources.mjs source-health.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-health
+          path: source-health.json
+          retention-days: 30

@@ -790,6 +790,23 @@ try {
     });
     assert(editing.before === "FLY-C", `the edit form opened on FLY-C (${editing.before})`);
     assert(editing.after === "FLY-C", `a restore that reorders the journal keeps the form on the same catch (${editing.after})`);
+    const collision = await page.evaluate(() => {
+      const restore = (logs, month) => window.riseLogRestore({ body: JSON.stringify({
+        version: 2, savedAt: `2026-${month}-01T00:00:00.000Z`, logs
+      }) });
+      const first = { ...getLogs()[0], watchId: "WATCH-0001" };
+      const second = { ...first, watchId: "WATCH-0002", notes: "second" };
+      restore([first, second], "10");
+      document.querySelector("[data-edit-log='1']").click();
+      document.querySelector("#logForm [name=notes]").value = "unsaved draft";
+      restore([first, second], "11");
+      const id = getLogs()[editingLogIndex]?.watchId;
+      const notes = document.querySelector("#logForm [name=notes]")?.value;
+      restore([first], "12");
+      return { id, notes, closed: !document.querySelector("#logForm") };
+    });
+    assert(collision.id === "WATCH-0002" && collision.notes === "unsaved draft", "a restore preserves the draft on the right Watch catch even at identical timestamps");
+    assert(collision.closed, "a removed Watch catch cannot redirect edits to another catch with the same timestamp");
     await page.close();
   }
 
@@ -2225,6 +2242,8 @@ try {
       window.riseSubscriptionResult({ action: "status", status: "inactive", active: false, message: "The Rise Pro is not active yet.", prices: { monthly: "$6.99", annual: "$49.99" } });
       activateTab("pro");
       const button = document.querySelector("[data-subscribe-plan]");
+      postSubscriptionMessage({ action: "status" });
+      const earlier = window.__subscriptionMessages.at(-1);
       button.click();
       // A status check answered while the App Store sheet is still up.
       window.riseSubscriptionResult({ action: "status", status: "inactive", active: false, message: "The Rise Pro is not active yet." });
@@ -2233,10 +2252,16 @@ try {
         pending: subscriptionActionPending
       };
       window.riseSubscriptionResult({ action: "purchase", status: "active", active: true, message: "The Rise Pro is active." });
-      return { midCheckout, welcome: Boolean(document.querySelector(".pro-welcome")) };
+      window.riseSubscriptionResult({ ...earlier, status: "inactive", active: false });
+      const stillActive = proAccessActive;
+      const welcome = Boolean(document.querySelector(".pro-welcome"));
+      postSubscriptionMessage({ action: "status" });
+      window.riseSubscriptionResult({ ...window.__subscriptionMessages.at(-1), status: "inactive", active: false });
+      return { midCheckout, stillActive, lapsed: !proAccessActive, welcome };
     });
     assert(race.midCheckout.disabled && race.midCheckout.pending === "purchase",
       "a status reply during checkout does not re-enable Subscribe or end the purchase");
+    assert(race.stillActive && race.lapsed, "an older status cannot undo a purchase, and a later status can still report expiry");
     assert(race.welcome, "the purchase's own reply still lands the buyer on what it unlocked");
     const pending = await page.evaluate(() => {
       proAccessActive = false;
@@ -2261,6 +2286,39 @@ try {
   }
 
   /* ---------------------------------------------------------------- */
+  group("Offline map follows search, highlights restrictions and links back to the water");
+  {
+    const page = await openApp(browser, {now:NOVEMBER_2026,viewport:{width:360,height:740}});
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.evaluate(() => activateTab("waters"));
+    await page.click('[data-map-command="map"]');
+    await page.waitForSelector(".chart-pin");
+    const initial = await page.evaluate(() => ({
+      count:document.querySelector("[data-map-select]").options.length,
+      span:mapView.span, width:document.body.scrollWidth, active:activeWater
+    }));
+    assert(initial.count === 59 && initial.width <= 360, "all 59 mapped waters are selectable without horizontal overflow on a narrow phone");
+    await page.click('[data-map-command="in"]');
+    assert(await page.evaluate(() => mapView.span) < initial.span, "zoom changes map extent");
+    await page.click('[data-map-command="fit"]');
+    await page.type("[data-water-search]", "East Lake");
+    await page.waitForFunction(() => document.querySelector("[data-map-select]")?.value === "east-lake");
+    const east = await page.evaluate(() => ({
+      status:document.querySelector(".chart-info").innerText,
+      sites:document.querySelectorAll(".chart-site").length, active:activeWater,
+      routes:document.querySelectorAll(".chart-site strong + a").length
+    }));
+    assert(east.active === initial.active && east.sites > 0 && /parking/i.test(east.status), "search updates mapped access and parking without changing the trip");
+    assert(!east.routes && /snowed in/i.test(east.status), "seasonal closure is visible beside the access list");
+    await page.click('.chart-site button');
+    assert(await page.evaluate(() => mapRamp === 0 && mapView.span === 480), "a listed ramp centers the exact site");
+    await page.click('[data-map-command="details"]');
+    assert(await page.evaluate(() => activeWater === "east-lake" && expandedWaterId === "east-lake" && !mapMode), "Details opens the correct water card");
+    assert(!errors.length, "map interactions complete without errors " + errors.join(", "));
+    await page.close();
+  }
+
   group("Plan the week: fetched on request, scored from the forecast, honest when it cannot be");
 
   {
@@ -2308,6 +2366,8 @@ try {
         disclaimer: document.querySelector("#today .planner-head .subtle")?.textContent || ""
       };
     });
+    const picks = await page.$$eval("#today .catch-picks button", rows => rows.map(row => row.textContent));
+    assert(picks.length > 0 && picks.length <= 3 && picks.every(text => text.includes("/10") && text.includes("logged")), "the loaded forecast ranks up to three windows with history counts");
     assert(loaded.listenersAdded === 0, "loading the planner attaches no listener");
     assert(loaded.waters[0] === "lower-deschutes" && loaded.waters.includes("metolius") && loaded.waters.includes("hosmer"),
       `home, top pick and saved waters are planned (${loaded.waters.join(", ")})`);
@@ -2430,7 +2490,7 @@ try {
       const editor = document.querySelector('#waters [data-alert-editor="hosmer"]');
       return { flowToggle: Boolean(editor?.querySelector('[data-alert-toggle="flow"]')), text: editor?.textContent || "" };
     });
-    assert(!ungauged.flowToggle && /need a USGS gauge/.test(ungauged.text), "a water with no gauge offers no flow alert, and says why");
+    assert(!ungauged.flowToggle && /need a river gauge/.test(ungauged.text), "a water with no gauge offers no flow alert, and says why");
 
     const greatDay = await page.evaluate(async () => {
       window.__fetchPlan = { mode: "online", body: "" };
@@ -3573,6 +3633,18 @@ try {
     }, measuredCrooked.toString());
     const [start, update] = result.messages;
     const end = result.messages[result.messages.length - 1];
+    const otherTab = await page.evaluate(() => {
+      openOnWater();
+      activateTab("log");
+      const before = window.__liveActivity.at(-1).fishToday;
+      const water = tripWater();
+      setLogs([{...getLogs()[0],waterId:water.id,waterName:water.name,loggedAt:new Date().toISOString(),count:"1"},...getLogs()]);
+      renderScreens("today","waters","log","trip");
+      const after = window.__liveActivity.at(-1);
+      endOnWaterSession();
+      return after.action === "update" && after.fishToday === before+1;
+    });
+    assert(otherTab, "a catch received on the journal tab updates the active Lock Screen count");
     assert(result.atLaunch === 0, "nothing is posted until On the water is opened");
     assert(start?.action === "start" && start.waterName === "Crooked River" && start.flow === "240 cfs" && start.flowSource === "measured" && start.nextFly,
       `opening posts start with the water, reading, provenance and next fly (${JSON.stringify(start)})`);
@@ -4643,13 +4715,13 @@ try {
         want: { min: range.max + 600, max: range.max + 900 }
       };
     });
-    assert(/^Read from USGS gauge 14080500 /.test(result.valid), `a valid range says how it is checked (${result.valid})`);
+    assert(/^Read from OWRD gauge 14080500 /.test(result.valid), `a valid range says how it is checked (${result.valid})`);
     assert(result.sentFlow === false, "a minimum above the maximum sends the container no flow rule");
     assert(result.invalid === "Set a minimum below the maximum, or this alert stays off.",
       `and the editor says so at once, under a toggle that still reads "${result.toggle}" (${result.invalid})`);
     assert(result.kept, "without rebuilding the fields or taking focus from the one just tapped");
     assert(result.fixedFlow?.min === result.want.min && result.fixedFlow?.max === result.want.max, `the corrected range is sent (${JSON.stringify(result.fixedFlow)})`);
-    assert(/^Read from USGS gauge 14080500 /.test(result.after) && result.stillKept,
+    assert(/^Read from OWRD gauge 14080500 /.test(result.after) && result.stillKept,
       `and the warning is gone again, in place (${result.after})`);
     await page.close();
   }

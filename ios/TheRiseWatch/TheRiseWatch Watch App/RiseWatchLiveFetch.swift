@@ -1,6 +1,3 @@
-// UNCOMPILED. Written for the watchOS 10 SDK in Swift 5 mode; see
-// docs/watch-app.md.
-
 import Foundation
 
 /// URLSession follows a redirect to any host unless the task's delegate

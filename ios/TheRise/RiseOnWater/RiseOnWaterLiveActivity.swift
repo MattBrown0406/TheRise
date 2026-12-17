@@ -1,13 +1,3 @@
-// UNCOMPILED. Not part of any target yet. See docs/on-the-water-native.md.
-//
-// Target membership when added: the RiseOnWater widget extension only.
-// Replaces the template files Xcode generates for a Widget Extension with
-// "Include Live Activity" ticked (delete those, keep this).
-//
-// Written against iOS 17 (the app's deployment target). Every countdown is
-// drawn by the system from the dates in the content state, so the card keeps
-// counting while the phone is locked without the app posting anything.
-
 import ActivityKit
 import SwiftUI
 import WidgetKit
@@ -50,7 +40,7 @@ struct RiseOnWaterLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text("Next fly: \(context.state.nextFly.isEmpty ? "-" : context.state.nextFly)")
+                    Text(context.state.primeWindowState == "closed" ? context.state.closedText : "Next fly: \(context.state.nextFly.isEmpty ? "-" : context.state.nextFly)")
                         .font(.subheadline)
                         .lineLimit(1)
                 }
@@ -61,7 +51,7 @@ struct RiseOnWaterLiveActivity: Widget {
                     .font(.caption.monospacedDigit())
                     .frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "timer")
+                Image(systemName: context.state.primeWindowState == "closed" ? "lock.fill" : "timer")
             }
             .keylineTint(Color(red: 0.059, green: 0.271, blue: 0.322))
         }
@@ -93,7 +83,7 @@ struct RiseOnWaterLockScreenView: View {
                 Reading(label: "Flow", value: state.flow, source: state.flowSource)
                 Reading(label: "Water", value: state.temp, source: state.tempSource)
             }
-            Text("Next fly: \(state.nextFly.isEmpty ? "-" : state.nextFly)")
+            Text(state.primeWindowState == "closed" ? "Check access and fishing rules" : "Next fly: \(state.nextFly.isEmpty ? "-" : state.nextFly)")
                 .font(.subheadline.bold())
                 .lineLimit(1)
         }

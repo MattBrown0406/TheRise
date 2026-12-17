@@ -29,13 +29,11 @@
 	<key>NSCameraUsageDescription</key>
 	<string>The Rise uses the camera when you photograph a catch for your fishing journal, or a bug for Snap a bug.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>The Rise uses your location when you tap Use Location to rank the waters near you, or &quot;Which water am I on?&quot; to find the water you are standing beside. It stays on this device.</string>
+	<string>The Rise uses your location when you tap Use Location to rank the waters near you, or "Which water am I on?" to find the water you are standing beside. It stays on this device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>The Rise lets you choose a photo from your library: a catch for your fishing journal, or a bug for Snap a bug.</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>fetch</string>
-	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -53,6 +51,10 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiresFullScreen</key>

@@ -209,7 +209,7 @@ upload if the archived page differs from the tested one, and uploads the build.
 `--archive-only` stops before the upload.
 
 ```bash
-ruby scripts/sync-app-store-metadata.rb --testflight-build 18
+ruby scripts/sync-app-store-metadata.rb --testflight-build 19
 ```
 
 is a dry run that prints what would change; add `--apply` to write it. It
@@ -220,8 +220,7 @@ build once Apple has finished processing it. `--whats-new` also sends
 version, so leave it off until 1.0 has been approved and an update is open.
 
 The build number is `CURRENT_PROJECT_VERSION` in the Xcode project and is
-checked by the release checks; raise both together. A TestFlight build made
-before the Watch target is added (`docs/watch-app.md`) is the iPhone app alone.
+checked by the release checks. Raise the phone, Watch and extension versions together.
 
 ## App Store screenshots
 
@@ -618,20 +617,37 @@ Unsaving a water removes its alert.
 Natively, `RiseAlerts.swift` (Foundation-only, tested by
 `scripts/test-rise-store.sh`) validates the rules, stores them as JSON in
 Application Support (not UserDefaults, so no required-reason API), parses the
-USGS response, and makes every decision: a flow alert fires when the flow moves
+USGS and OWRD responses, and decides when to notify. A flow alert fires when the flow moves
 into the range, at most once per water per Pacific day; great-day notifications
 are named `greatday.<water>.<date>` so a newer plan replaces an older one.
 `RiseNotifications.swift` carries them out with UNUserNotificationCenter and a
 `BGAppRefreshTask` (`com.mattbrown.therise.flowcheck`, registered in
-`AppDelegate` before launch finishes). A check reads every alert gauge in one
-USGS request (`sites=a,b,c`, 10-second timeout), so a slow first gauge cannot
-use up the background budget before the later waters are read. iOS decides
+`AppDelegate` before launch finishes). A check batches federal gauges in one
+USGS request and fetches the Oregon Water Resources Department (OWRD)
+station pages concurrently. Each request has a ten-second timeout. iOS decides
 when a background refresh runs, and does not run it at all with Background App
 Refresh off, so flow alerts are best-effort and the editor says so.
 
 ## Data honesty
 
-Only 14 waters have a live feed and only 6 have a USGS gauge. Every reading is
+Fourteen waters have a live feed. Six have a river gauge. The Lower Deschutes
+and Metolius use USGS. Four use OWRD's instantaneous flow on the following
+[station pages](https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/).
+
+| Reach | OWRD station |
+| --- | --- |
+| Upper Deschutes | [14064500 at Benham Falls](https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/display_hydro_graph.aspx?station_nbr=14064500) |
+| Middle Deschutes | [14070500 below Bend](https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/display_hydro_graph.aspx?station_nbr=14070500) |
+| Crooked River | [14080500 near Prineville](https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/display_hydro_graph.aspx?station_nbr=14080500) |
+| Fall River | [14057500 near La Pine](https://apps.wrd.state.or.us/apps/sw/hydro_near_real_time/display_hydro_graph.aspx?station_nbr=14057500) |
+
+The OWRD parser checks station ID, instantaneous discharge in cfs and the
+Pacific timestamp. Daily means and stage readings cannot trigger alerts.
+Water temperature for these four stays a seasonal reference. Keep the page's
+`liveSources` and Swift's `RiseAlerts.oregonSites` in sync. The existing
+`report.usgs` cache field stores readings from either provider.
+
+Every reading is
 labelled `measured` or `reference` in the UI, and waters with no feed carry an
 explicit notice. Do not add a water to `waterSeed` and present its numbers as
 current unless it also has an entry in `liveSources`.
@@ -713,12 +729,40 @@ block last. The DOM suite holds **Fish on!** wholly above the tab bar at
   idempotent and runs on render, on `activateTab` and on `visibilitychange`
   (registered once at startup), so the timer runs only while the view is on
   screen and visible. The DOM suite counts live intervals to hold it to that.
-- **Live Activity, web half only.** The page posts to
-  `window.webkit.messageHandlers.riseLiveActivity` only if that handler
-  exists, which it will not until the widget extension is added in Xcode. The
-  plan, message contract and uncompiled Swift sources are in
-  [`docs/on-the-water-native.md`](docs/on-the-water-native.md) and
-  `ios/pending/LiveActivity/`. Nothing there is in `project.pbxproj`.
+- **Live Activity.** The iOS host receives session changes via
+  `riseLiveActivity`. The embedded RiseOnWater extension displays the
+  countdown, readings, fly and catch count. See
+  [the native integration](docs/on-the-water-native.md).
+
+## Fishing map, catch outlook and feed checks
+
+- **Waters → Map** shares the water filters, search, hidden list and rating
+  logic. Select a water to see its ramps. Tap a numbered ramp to focus on it.
+  Only the listed sites link to Apple Maps. Guide water coordinates are approximate.
+- **Today → Plan the week** loads the forecast on demand. Catch outlook ranks
+  up to three different waters from that plan, one upcoming window per water.
+  Three journal entries at a water enable personal adjustments. Season and
+  time matches and today's measured flow match are weighted by
+  `entries / (entries + 5)` to reduce the influence of small samples.
+  Unlogged trips and fishing effort are unknown. Scores measure fit out of 10.
+  The calculation stays on the device.
+- **Daily checks** run from the default branch in GitHub Actions at 12:23 UTC.
+  The workflow also accepts a manual run. Inspect failing sources in the job
+  summary and download the JSON report. Run it locally with
+  `node scripts/monitor-sources.mjs /tmp/source-health.json`.
+  Offline fixtures run in `npm test`. On failures, check the agency notice
+  and station identity, rerun transient failures, and review any changes
+  before editing gauge mappings, forecast parsing or fishing rules.
+
+The map embeds [2025 Census TIGER/Line geography](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html)
+and [Oregon State Marine Board access points](https://services.arcgis.com/uUvqNMGPm7axC2dD/arcgis/rest/services/Boating_Access_Sites_OA/FeatureServer/0).
+It includes mapped public-display boat ramps on matched waters, excluding
+private and tribal ownership. A blank notice does not establish legal access.
+Review the snapshot monthly or sooner after closures. From a Python venv
+with `pyshp==2.3.1` and `shapely>=2,<3`, run
+`python3 scripts/refresh-map.py /tmp/rise-geo`. It caches the TIGER archives,
+downloads current ramp notices and updates both HTML copies. Review the
+diff, regenerate screenshots and rerun the release checks.
 
 ## Apple Watch
 
@@ -755,10 +799,8 @@ The Watch re-applies the provenance rules at catch time (`measured` becomes
 `stale` past 12 hours; nothing is ever upgraded). Those rules, Oregon's clock,
 the queue, nearest water and USGS parsing are in `RiseWatchModels.swift`, which
 is Foundation-only, compiled into both targets and tested by
-`scripts/test-rise-store.sh`. The Watch target is **not** in `project.pbxproj`:
-its sources are in `ios/TheRiseWatch/TheRiseWatch Watch App/` and
-[`docs/watch-app.md`](docs/watch-app.md) has the Xcode steps, the message
-contract and the device test checklist. None of the Swift has been compiled.
+`scripts/test-rise-store.sh`. The iPhone scheme builds and embeds the Watch app.
+See [the Watch guide](docs/watch-app.md) for the message contract and device checklist.
 
 ## What Pro unlocks
 
@@ -794,7 +836,7 @@ cover Snap a bug photos, the location kept on the device and the background
 gauge read for flow alerts.
 
 The App Store Connect metadata, in-app purchase submission steps, reviewer notes,
-and rejection-response copy for version 1.0 build 18 are in
+and rejection-response copy for version 1.0 build 19 are in
 [`docs/app-store-review.md`](docs/app-store-review.md).
 
 ## RevenueCat setup

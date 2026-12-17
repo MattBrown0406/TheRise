@@ -212,6 +212,17 @@ func gaugesBody(_ series: [String]) -> Data {
     let json = #"{"value":{"timeSeries":["# + series.joined(separator: ",") + "]}}"
     return json.data(using: .utf8)!
 }
+let oregonPage = "<b>Station ID:</b> 14080500 Mean Daily Flow: 51 cfs @ 11/17/2026 <td>Instantaneous Flow: </td><td>46.0 cfs</td><td> @ 11/18/2026 11:45</td>"
+func stateGauge(_ page: String) -> RiseFlowReading? {
+    RiseAlerts.parseOregonFlow(Data(page.utf8), site: "14080500", now: usgsNow)
+}
+assert(stateGauge(oregonPage)?.cfs == 46 && stateGauge(oregonPage)?.observedAt == fresh?.observedAt, "OWRD instantaneous discharge uses Pacific time and ignores the daily average")
+assert(stateGauge(oregonPage.replacingOccurrences(of: "11:45", with: "04:00")) == nil, "an old state reading cannot trigger an alert")
+assert(stateGauge(oregonPage.replacingOccurrences(of: "14080500", with: "14070500")) == nil, "a different Oregon station is rejected")
+assert(stateGauge(oregonPage.replacingOccurrences(of: "46.0", with: "-1")) == nil, "a missing or negative flow cannot trigger an alert")
+assert(RiseAlerts.oregonURL(site: "14080500")?.host == "apps.wrd.state.or.us" && RiseAlerts.oregonURL(site: "14103000") == nil, "only the mapped state stations reach OWRD")
+assert(RiseAlerts.oregonSites["middle-deschutes"] == "14070500" && RiseAlerts.oregonSites["upper-deschutes"] == "14064500", "the Deschutes stations are on their own reaches")
+
 let gaugeTime = "2026-11-18T11:45:00.000-08:00"
 let severalGauges = RiseAlerts.parseUsgsFlows(gaugesBody([
     gaugeSeries(site: "14103000", value: "4160", dateTime: gaugeTime),
@@ -540,6 +551,12 @@ assert(hugeWindowPack != nil && hugeWindowPack?.waters.first?.primeWindow == nil
 let negativeWindowPack = windowPack(#"{"startHour":-3,"endHour":4}"#)
 assert(negativeWindowPack != nil && negativeWindowPack?.waters.first?.primeWindow == nil, "a negative hour is dropped")
 assert(RiseWatchPack.decode(#"{"version":9,"generatedAt":"2026-11-18T14:00:00.000Z","waters":[]}"#.data(using: .utf8)!) == nil, "a pack from a newer, unknown version is refused")
+let emptyWatchPack = #"{"version":1,"generatedAt":"2026-11-18T14:00:00.000Z","pacificDate":"2026-11-18","species":["Trout"],"waters":[]}"#
+let cleared = RiseWatchPack.decode(Data(emptyWatchPack.utf8))
+assert(cleared?.waters.isEmpty == true, "an explicitly empty pack clears hidden waters")
+assert(cleared?.encodedForTransfer().flatMap { RiseWatchPack.decode($0) }?.waters.isEmpty == true, "a cleared pack survives Watch transport")
+assert(RiseWatchPack.decode(Data(emptyWatchPack.replacingOccurrences(of: "[]", with: "null").utf8)) == nil, "a malformed list cannot clear a valid Watch pack")
+assert(RiseWatchPack.decode(Data(emptyWatchPack.replacingOccurrences(of: "[]", with: "[{}]").utf8)) == nil, "invalid waters cannot clear a valid Watch pack")
 assert(RiseWatchPack.decode("nonsense".data(using: .utf8)!) == nil, "garbage is no pack")
 let packContext = RiseWatchTransfer.applicationContext(packJSON: pageJSON)
 assert(packContext?["kind"] as? String == "pack" && (packContext?["pack"] as? Data) != nil, "the iPhone sends it as an application context")

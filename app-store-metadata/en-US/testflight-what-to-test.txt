@@ -1,4 +1,4 @@
-Build 18 is a large update. Everything works without an account.
+Build 19 adds the fishing map, catch outlook, Watch app and Live Activities. Everything works without an account.
 
 Please try:
 1. Today: check the rating and prime window for your home water. Open "Plan the week" and see whether the best day looks right.
@@ -9,7 +9,12 @@ Please try:
 6. Bugs > Snap a bug (Pro): take a photo of an insect, tap its body to sample the colour, and answer the questions.
 7. Pro: the price should load, and Restore Purchases should work.
 
+8. In Waters, open Map and select an access point. Check parking, current restrictions and whether the marker looks right.
+9. With an Apple Watch paired, open the phone app and let it sync. Record a catch on the Watch while offline. After reconnecting, confirm it appears once in the phone journal.
+10. Start On the water, lock the phone, check the Live Activity, then exit the session and confirm the card disappears.
+
 Known limits in this build:
-• The Apple Watch app is not included yet.
+• Three waters have unconfirmed locations. They remain in the list for existing journal entries.
+• Ramp status is a dated snapshot. Check current access with the land manager.
 • Regulations are a summary of the 2026 ODFW rules. Eleven smaller waters are marked "Verify with ODFW".
 • Flow alerts depend on iOS running Background App Refresh, so timing varies.

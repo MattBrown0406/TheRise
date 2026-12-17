@@ -1,7 +1,3 @@
-// UNCOMPILED. Written for the watchOS 10 SDK in Swift 5 mode; no toolchain
-// has checked it. Not in project.pbxproj - docs/watch-app.md has the Xcode
-// steps that create the Watch target and add these files to it.
-
 import SwiftUI
 
 @main
@@ -23,7 +19,7 @@ struct RiseRootView: View {
 
     var body: some View {
         NavigationStack(path: $model.path) {
-            if let pack = model.pack {
+            if let pack = model.pack, !pack.waters.isEmpty {
                 RiseWatersListView(pack: pack)
             } else {
                 RiseEmptyPackView()

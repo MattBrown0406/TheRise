@@ -1,25 +1,3 @@
-// UNCOMPILED. Not part of any target yet. See docs/on-the-water-native.md.
-//
-// Target membership when added: the TheRise app target only.
-//
-// The app side of the Live Activity. RiseViewController forwards every
-// `riseLiveActivity` script message here (the registration is a step in the
-// doc, not in this file). The page posts:
-//
-//   { action: "start",  waterId, waterName, primeWindowState,
-//     primeWindowStart, primeWindowEnd, closedLabel, flow, flowSource, temp,
-//     tempSource, nextFly, fishToday }
-//   { action: "update", ...the same fields }
-//   { action: "end" }
-//
-// Dates are ISO 8601 strings from Date.prototype.toISOString() (with
-// milliseconds), or null when the prime window is decided by wind.
-// primeWindowState is "before", "during", "after", "unknown" or "closed";
-// "closed" (closed season, or typically snowed in) comes with closedLabel,
-// the page's own words for it, which is shown in place of a countdown.
-// The page only posts when the content changed, and only while its
-// "On the water" view is open.
-
 import ActivityKit
 import Foundation
 
@@ -31,6 +9,23 @@ final class RiseLiveActivityController {
 
     private init() {}
 
+    // An update, Exit and a second Start can arrive before the first
+    // ActivityKit call returns. Preserve the web session's ordering.
+    private var lastOperation: Task<Void, Never>?
+    private func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = lastOperation
+        lastOperation = Task {
+            await previous?.value
+            await operation()
+        }
+    }
+
+    // Sessions are in memory. A fresh page (including crash recovery)
+    // starts with no session and must clear any previous Lock Screen card.
+    func resetSession() {
+        enqueue { await self.end() }
+    }
+
     /// Entry point for WKScriptMessage.body. Anything malformed is ignored:
     /// the Lock Screen card is a convenience, never the source of truth.
     func handle(_ body: Any) {
@@ -41,9 +36,9 @@ final class RiseLiveActivityController {
         switch action {
         case "start", "update":
             guard let state = Self.contentState(from: payload) else { return }
-            show(state)
+            enqueue { await self.show(state) }
         case "end":
-            end()
+            resetSession()
         default:
             return
         }
@@ -51,17 +46,13 @@ final class RiseLiveActivityController {
 
     // MARK: - ActivityKit
 
-    private func show(_ state: RiseOnWaterAttributes.ContentState) {
+    private func show(_ state: RiseOnWaterAttributes.ContentState) async {
         let content = ActivityContent(state: state, staleDate: Self.staleDate(for: state))
-        // A launch after the app was killed with an activity still on the Lock
-        // Screen adopts it instead of starting a second one.
-        if activity == nil {
-            activity = Activity<RiseOnWaterAttributes>.activities.first
-        }
-        if let activity {
-            Task { await activity.update(content) }
+        if let activity, activity.activityState == .active || activity.activityState == .stale {
+            await activity.update(content)
             return
         }
+        activity = nil
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
             activity = try Activity.request(
@@ -76,11 +67,11 @@ final class RiseLiveActivityController {
         }
     }
 
-    private func end() {
+    private func end() async {
         let running = activity.map { [$0] } ?? Activity<RiseOnWaterAttributes>.activities
         activity = nil
         for item in running {
-            Task { await item.end(nil, dismissalPolicy: .immediate) }
+            await item.end(nil, dismissalPolicy: .immediate)
         }
     }
 

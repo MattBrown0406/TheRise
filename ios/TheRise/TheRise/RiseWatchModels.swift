@@ -613,14 +613,15 @@ struct RiseWatchPack: Codable, Equatable {
         return stored.timeIntervalSince(now) > clockSkewSeconds
     }
 
-    /// Validates what arrived: a pack with no usable water, or from a
-    /// version this build does not understand, is no pack.
+    /// An explicitly empty list clears a previous pack when all mapped
+    /// waters were hidden. Malformed lists must never do that.
     static func decode(_ data: Data) -> RiseWatchPack? {
         guard var pack = try? JSONDecoder().decode(RiseWatchPack.self, from: data),
               pack.version >= 1, pack.version <= currentVersion,
               pack.generatedDate != nil else {
             return nil
         }
+        let explicitlyEmpty = pack.waters.isEmpty && !pack.species.isEmpty && !pack.pacificDate.isEmpty
         var seen = Set<String>()
         pack.waters = pack.waters.filter { water in
             guard RiseWatchValidation.isValidWaterId(water.id), !water.name.isEmpty, !seen.contains(water.id) else { return false }
@@ -629,7 +630,7 @@ struct RiseWatchPack: Codable, Equatable {
         }
         pack.waters = Array(pack.waters.prefix(maxWaters))
         pack.species = Array(pack.species.map { RiseWatchValidation.clean($0, limit: 60) }.filter { !$0.isEmpty }.prefix(20))
-        guard !pack.waters.isEmpty else { return nil }
+        guard !pack.waters.isEmpty || explicitlyEmpty else { return nil }
         return pack
     }
 
@@ -663,7 +664,7 @@ extension RiseWatchPack {
             pacificDate: container.value(.pacificDate, or: ""),
             homeWaterId: container.optionalValue(.homeWaterId),
             species: container.value(.species, or: [String]()),
-            waters: container.value(.waters, or: [RiseWatchWater]())
+            waters: try container.decode([RiseWatchWater].self, forKey: .waters)
         )
     }
 }

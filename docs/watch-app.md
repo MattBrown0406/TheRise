@@ -1,16 +1,8 @@
 # The Rise for Apple Watch
 
-Status: **iPhone half built and in the TheRise target; Watch target to be
-created in Xcode on a Mac.** "Some anglers may not bring their phone on the
-water." The Watch app is built to be useful with the iPhone left in the truck
-or at home, and with no cellular or Wi-Fi at all on the water.
-
-> **None of the Swift in this feature has been compiled.** It was written for
-> the iOS 17 / watchOS 10 SDKs in Swift 5 language mode on a machine with no
-> Swift toolchain, Xcode or simulator. Expect to fix small compile errors on
-> the first build. The web half and its tests run here and pass; the
-> Foundation-only model file has behaviour tests in
-> `scripts/test-rise-store.swift` that need a Swift toolchain to run.
+The iOS project embeds the watchOS 10 companion in the iPhone app.
+Open the phone app once to build a trip pack. Once received, it is available
+on the watch even when the phone is left behind.
 
 ## What the angler can do with the phone left behind
 
@@ -36,9 +28,10 @@ a trip pack), the Watch on its own can:
 - See **Today: N on this Watch** and **Unsynced: N**.
 - **Which water am I on?** from the Watch's own GPS: the nearest pack water
   within two miles, or it says it couldn't tell.
-- If the Watch has its own Wi-Fi or cellular, refresh a gauged water's flow
-  and temperature straight from USGS. Any failure falls back to the pack
-  silently.
+- If the Watch has its own Wi-Fi or cellular, refresh the Lower Deschutes and
+  Metolius from USGS. The four Oregon-operated gauges use the phone's
+  trip pack. Their `usgsSite` is null so the Watch never queries a different
+  or historical gauge for those waters.
 
 ## How it fits together
 
@@ -121,7 +114,7 @@ activation and keeps the bytes in `trip-pack.json`.
 - `score` / `scoreSource` are `fishScore()` and `scoreSourceLabel()`.
 - `primeWindow` is `primeWindowHours()` - Pacific hours, `null` when wind
   decides the window. The Watch counts down from it (`RisePrimeWindow`).
-- `flow` / `temp` carry `valueProvenance()`, `liveDisplayValue()`, when USGS
+- `flow` / `temp` carry `valueProvenance()`, `liveDisplayValue()`, when the gauge
   took the reading and when the phone cached it, and the seasonal value the
   page falls back to. An ungauged river's flow is `"No live gauge"`,
   `unavailable`, with no fallback.
@@ -254,89 +247,20 @@ No coordinates are ever put on a catch.
 Journal entries from the Watch carry `watchId` and `loggedOn: "watch"`, and
 the Log card says "Logged on Apple Watch". Editing one keeps both.
 
-## Step by step in Xcode
+## Building
 
-1. **Branch.** This changes `project.pbxproj`; do it on its own branch.
-2. **Add the target.** File > New > Target... > **watchOS** > **App** > Next.
-   - Choose the **Watch App for Existing iOS App** variant, companion
-     **TheRise** ("Embed in Companion Application: TheRise").
-   - Product Name: **`TheRiseWatch`**. Xcode names the target and its folder
-     `TheRiseWatch Watch App`, which is the folder name used in this repo.
-   - Team: the app's team (`4D2KRG86P2`). Bundle Identifier:
-     **`com.mattbrown.therise.watchkitapp`** (Xcode proposes this).
-   - Interface SwiftUI, language Swift. Untick *Include Notification Scene*,
-     *Include Complication* and *Include Tests*.
-   - Activate the new scheme when asked, then switch back to `TheRise`.
-3. **Deployment target, versions and concurrency.** In the Watch target's
-   Build Settings:
-   `WATCHOS_DEPLOYMENT_TARGET = 10.0`, `SWIFT_VERSION = 5.0`,
-   `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` equal to the app's
-   (`scripts/verify-release-readiness.py` reads every
-   `CURRENT_PROJECT_VERSION` in the project and requires them all to match).
-   **Concurrency:** newer Xcode templates create targets with
-   `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and
-   `SWIFT_APPROACHABLE_CONCURRENCY = YES`. The Watch sources are written for
-   nonisolated-by-default Swift 5 (the WatchConnectivity and CoreLocation
-   delegate callbacks arrive on background queues, and the shared model
-   types are built there - e.g. `RiseWatchLocator`'s nonisolated delegate
-   method constructing a `RiseCoordinate`, `RiseWatchConnector` decoding a
-   pack). Set **Default Actor Isolation** to **nonisolated** and
-   **Approachable Concurrency** to **No** - or delete both settings if the
-   template added them - for the Watch target, and check the TheRise target
-   has neither set to the new defaults either (it compiles
-   `RiseWatchModels.swift` too).
-4. **Replace the template.** Recent Xcode creates the new target's folder as
-   a *file-system synchronized* folder (a blue folder icon, "Folder" rather
-   than "Group" in the File inspector). A synchronized folder only contains
-   what is inside it on disk, so *Add Files... untick Copy items* cannot
-   reference this repo's files in place. Instead:
-   - Select the generated `TheRiseWatch Watch App` folder in the navigator
-     and **Delete > Move to Trash** (it holds only the template's
-     `TheRiseWatchApp.swift`, `ContentView.swift`, `Assets.xcassets` and
-     *Preview Content*).
-   - Right-click the project > *Add Files to "TheRise"...*, select the
-     folder `ios/TheRiseWatch/TheRiseWatch Watch App`, **untick Copy items
-     if needed**, choose **Create groups** (not *Create folder references*,
-     and not a synchronized folder), and tick target **TheRiseWatch Watch
-     App only**. If Xcode still adds it as a synchronized folder, select it
-     and use *Convert to Group* (Xcode 16+) before setting membership.
-   - The six Swift files, `Info.plist`, `PrivacyInfo.xcprivacy` and
-     `Assets.xcassets` belong to the Watch target only. Check that
-     `Info.plist` is *not* in Copy Bundle Resources, and that
-     `PrivacyInfo.xcprivacy` and `Assets.xcassets` are.
-   - The shared `TheRise/RiseWatchModels.swift` is in **both** targets
-     (step 6).
-5. **Info.plist.** In the Watch target's Build Settings set
-   `INFOPLIST_FILE = ../TheRiseWatch/TheRiseWatch Watch App/Info.plist`
-   (relative to `ios/TheRise/`). It carries `WKApplication = YES`,
-   `WKCompanionAppBundleIdentifier = com.mattbrown.therise`,
-   `WKRunsIndependentlyOfCompanionApp = NO` and
-   `NSLocationWhenInUseUsageDescription`. Leaving `GENERATE_INFOPLIST_FILE`
-   on is fine; delete any `INFOPLIST_KEY_*` build setting that disagrees.
-   `WKRunsIndependentlyOfCompanionApp = NO` means the Watch app is installed
-   with the iPhone app (the journal lives on the iPhone). It does **not**
-   stop the Watch app working without the phone nearby.
-6. **Share the model file.** Select `TheRise/RiseWatchModels.swift` in the
-   navigator; in the File inspector under Target Membership tick **both**
-   `TheRise` and `TheRiseWatch Watch App`. `RiseWatchBridge.swift` stays
-   `TheRise` only.
-7. **Embedding.** Xcode adds an *Embed Watch Content* build phase to
-   `TheRise` (destination `$(CONTENTS_FOLDER_PATH)/Watch`) and a target
-   dependency. Confirm both are there.
-8. **Capabilities.** None. WatchConnectivity needs no entitlement; no App
-   Group is used (the Watch keeps its own files and gets everything over
-   WatchConnectivity); no background modes. Location is When In Use only.
-9. **Signing.** Automatic signing creates the App ID
-   `com.mattbrown.therise.watchkitapp`. With manual profiles, create an App
-   Store profile for it and select it for Release.
-10. **Build.** Build `TheRise` for an iPhone simulator that has a paired
-    Watch simulator, then run the `TheRiseWatch Watch App` scheme on the
-    Watch simulator. Fix compile errors (see the warning at the top).
-    `scripts/test-rise-store.sh` now also compiles and tests
-    `RiseWatchModels.swift`; run it on the Mac.
-11. **Release checks.** `python3 scripts/verify-release-readiness.py
-    --online`. Consider adding checks that the Watch target exists and its
-    versions match, once it does.
+Open `ios/TheRise/TheRise.xcodeproj` and build the TheRise scheme with
+the watchOS SDK installed. The TheRiseWatch target uses the source folder
+`ios/TheRiseWatch/TheRiseWatch Watch App` and shares RiseWatchModels.swift
+with the phone. The iPhone target depends on TheRiseWatch and embeds its
+product under Watch. Use the same development team and version numbers
+for the phone, watch and RiseOnWater extension. The companion identifier
+is `com.mattbrown.therise.watchkitapp`.
+
+Run `python3 scripts/test-native-launch.py --app-bundle "/path/to/The Rise.app"`
+to verify the built companion, extension and iPhone manifest together.
+For local testing, install the phone build on a paired simulator first.
+Run TheRiseWatch on that pair and open the phone app to transfer the pack.
 
 ### Simulator caveats
 
@@ -447,7 +371,7 @@ bug in the app.
 ## Deliberately not in this change
 
 - **Complications / Smart Stack widget.** A WidgetKit extension for the Watch
-  (countdown, next fly) is a separate target; the Live Activity plan in
+  (countdown, next fly) is a separate target; the Live Activity in
   `on-the-water-native.md` already reaches the Smart Stack on watchOS 11.
 - **Pro gating on the Watch.** Nothing on the Watch is a Pro feature today
   (flow history, the rating breakdown, the staged plan and hatch ID are not

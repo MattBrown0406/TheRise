@@ -77,6 +77,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
         configuration.userContentController.add(messageProxy, name: "riseChrome")
         configuration.userContentController.add(messageProxy, name: "riseAlerts")
         configuration.userContentController.add(messageProxy, name: "riseWatch")
+        configuration.userContentController.add(messageProxy, name: "riseLiveActivity")
         configuration.setURLSchemeHandler(photoSchemeHandler, forURLScheme: RisePhotoSchemeHandler.scheme)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -99,6 +100,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "riseChrome")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "riseAlerts")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "riseWatch")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "riseLiveActivity")
     }
 
     override func viewDidLoad() {
@@ -131,6 +133,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
         }
         let accessURL = url.deletingLastPathComponent()
         // Watch catches wait for didFinish; a page mid-load cannot take them.
+        RiseLiveActivityController.shared.resetSession()
         RiseWatchBridge.shared.pageWillLoad()
         webView.loadFileURL(url, allowingReadAccessTo: accessURL)
     }
@@ -156,6 +159,10 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
             return
         }
 
+        if message.name == "riseLiveActivity" {
+            RiseLiveActivityController.shared.handle(message.body)
+            return
+        }
         if message.name == "riseWatch" {
             RiseWatchBridge.shared.handlePageMessage(message.body)
             return
@@ -169,7 +176,8 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
 
         switch action {
         case "status":
-            Task { await refreshSubscriptionStatus() }
+            let requestId = payload["requestId"] as? String
+            Task { await refreshSubscriptionStatus(requestId: requestId) }
         case "purchase":
             let plan = (payload["plan"] as? String) ?? "annual"
             Task { await purchaseSubscription(plan: plan) }
@@ -180,7 +188,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
         }
     }
 
-    private func refreshSubscriptionStatus() async {
+    private func refreshSubscriptionStatus(requestId: String?) async {
         do {
             let customerInfo = try await Purchases.shared.customerInfo()
             let prices = await localizedSubscriptionPrices()
@@ -188,10 +196,10 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
                 action: "status",
                 status: hasProAccess(customerInfo) ? "active" : "inactive",
                 message: hasProAccess(customerInfo) ? "The Rise Pro is active." : "The Rise Pro is not active yet.",
-                prices: prices
+                prices: prices, requestId: requestId
             )
         } catch {
-            sendSubscriptionResult(action: "status", status: "error", message: "Could not check subscription status.")
+            sendSubscriptionResult(action: "status", status: "error", message: "Could not check subscription status.", requestId: requestId)
         }
     }
 
@@ -305,7 +313,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
     /// `action` names the request this answers ("status", "purchase",
     /// "restore") or "update" for a change the store pushed, so the page can
     /// tell a purchase's reply from a background status check.
-    private func sendSubscriptionResult(action: String?, status: String, message: String, prices: [String: String] = [:]) {
+    private func sendSubscriptionResult(action: String?, status: String, message: String, prices: [String: String] = [:], requestId: String? = nil) {
         var payload: [String: Any] = [
             "status": status,
             "active": status == "active",
@@ -313,6 +321,9 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
         ]
         if let action = action {
             payload["action"] = action
+        }
+        if let requestId {
+            payload["requestId"] = requestId
         }
         if !prices.isEmpty {
             payload["prices"] = prices
@@ -488,6 +499,7 @@ final class RiseViewController: UIViewController, WKNavigationDelegate, WKScript
     /// tested), and RiseFetchRedirectGuard applies it to every redirect too.
     private static let allowedFetchHosts: Set<String> = [
         "waterservices.usgs.gov",
+        "apps.wrd.state.or.us",
         "api.weather.gov",
         "myodfw.com",
         "www.myodfw.com"

@@ -267,7 +267,7 @@ def main() -> int:
     project = PROJECT.read_text(encoding="utf-8")
     build_numbers = re.findall(r"CURRENT_PROJECT_VERSION = ([^;]+);", project)
     versions = re.findall(r"MARKETING_VERSION = ([^;]+);", project)
-    require(bool(build_numbers) and set(build_numbers) == {"18"}, f"expected build 18, found {build_numbers}")
+    require(bool(build_numbers) and set(build_numbers) == {"19"}, f"expected build 19, found {build_numbers}")
     require(bool(versions) and set(versions) == {"1.0"}, f"expected version 1.0, found {versions}")
 
     review_doc = REVIEW_DOC.read_text(encoding="utf-8")
@@ -296,7 +296,7 @@ def main() -> int:
         require(len(path.read_text(encoding="utf-8").strip()) <= limit, f"{name} exceeds its {limit:,}-character limit")
     require(PRIVACY_URL == privacy_metadata, "Privacy Policy metadata URL is incorrect")
     for token in (
-        "Version 1.0 build 18",
+        "Version 1.0 build 19",
         "The Rise Pro Monthly",
         "The Rise Pro Annual",
         "therise_pro_monthly",
@@ -437,7 +437,7 @@ def main() -> int:
     # Every script message handler: registered once on the weak proxy, removed
     # once in deinit, and dispatched. "riseStore" anywhere in the file used to
     # pass with the registration line deleted.
-    for handler in ("riseSubscription", "riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch"):
+    for handler in ("riseSubscription", "riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch", "riseLiveActivity"):
         require(
             swift.count(f'configuration.userContentController.add(messageProxy, name: "{handler}")') == 1,
             f"the {handler} message handler is not registered exactly once on the weak proxy",
@@ -446,7 +446,7 @@ def main() -> int:
             swift.count(f'removeScriptMessageHandler(forName: "{handler}")') == 1,
             f"the {handler} message handler is not removed exactly once, so the controller leaks",
         )
-    for handler in ("riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch"):
+    for handler in ("riseData", "riseStore", "riseChrome", "riseAlerts", "riseWatch", "riseLiveActivity"):
         require(f'message.name == "{handler}"' in swift, f"messages to {handler} are registered but never handled")
     require("RisePhotoSchemeHandler.scheme" in swift, "the catch-photo scheme handler is not registered")
     require("RiseStore.swift" in project, "RiseStore.swift is not in the Xcode target")
@@ -568,11 +568,11 @@ def main() -> int:
     )
 
     # --- Apple Watch: useful with the phone left in the truck -----------------
-    # The iPhone half is in the target. The Watch target itself is created in
-    # Xcode from docs/watch-app.md (a hand-edited watchOS target could not be
-    # verified here and a broken project file would block the iPhone release),
-    # so its sources are checked for presence. What both sides decide lives in
-    # one Foundation-only file that the native tests compile.
+    for artifact in ("TheRiseWatch.app in Embed Watch Content", "RiseOnWater.appex in Embed App Extensions",
+                     "RiseWatchApp.swift in Sources", "RiseOnWaterLiveActivity.swift in Sources",
+                     "RiseLiveActivityController.swift in Sources"):
+        require(artifact in project, f"Missing native component {artifact}")
+    require("RiseLiveActivityController.shared.handle(message.body)" in swift, "Missing Live Activity dispatch")
     watch_models_path = ROOT / "ios/TheRise/TheRise/RiseWatchModels.swift"
     require(watch_models_path.is_file(), "RiseWatchModels.swift is missing")
     watch_models = watch_models_path.read_text(encoding="utf-8")
@@ -870,7 +870,7 @@ def main() -> int:
     require(hosts_literal is not None, "the native fetch bridge has no host allowlist")
     allowed_fetch_hosts = set(re.findall(r'"([^"]+)"', hosts_literal.group(1)))
     require(
-        allowed_fetch_hosts == {"waterservices.usgs.gov", "api.weather.gov", "myodfw.com", "www.myodfw.com"},
+        allowed_fetch_hosts == {"waterservices.usgs.gov", "apps.wrd.state.or.us", "api.weather.gov", "myodfw.com", "www.myodfw.com"},
         f"the native fetch allowlist changed ({sorted(allowed_fetch_hosts)}); a new host is a new data source and needs "
         "the privacy policy, the README and this rule updated with it",
     )
@@ -1571,7 +1571,7 @@ def main() -> int:
     print("PASS: subscription disclosure, legal links, and localized-price bridge")
     if not args.skip_screenshots:
         print(f"PASS: all {len(expected_screenshots)} App Store and subscription review screenshots match this build and the generator")
-    print("PASS: version 1.0 build 18 and RevenueCat product identifiers")
+    print("PASS: version 1.0 build 19 and RevenueCat product identifiers")
     print("PASS: App Store metadata/IAP submission checklist")
     print("PASS: catch-log durability, export, and native container storage")
     print("PASS: subscription claims match shipped functionality")

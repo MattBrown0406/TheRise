@@ -1,9 +1,3 @@
-// UNCOMPILED. Not part of any target yet. See docs/on-the-water-native.md.
-//
-// Target membership when added: BOTH the TheRise app target and the
-// RiseOnWater widget extension target. ActivityKit matches an activity to its
-// widget by this type, so the two targets must compile the same definition.
-
 import ActivityKit
 import Foundation
 

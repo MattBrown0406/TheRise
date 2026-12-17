@@ -26,6 +26,7 @@ def check(condition, label):
     print(('PASS ' if condition else 'FAIL ') + label)
 
 def manifest_checks(info, label, resolved=False):
+    check(info.get('NSSupportsLiveActivities') is True, label + ': Live Activities enabled')
     manifest = info.get('UIApplicationSceneManifest', {})
     configs = manifest.get('UISceneConfigurations', {}).get('UIWindowSceneSessionRoleApplication', [])
     delegates = [c.get('UISceneDelegateClassName', '') for c in configs]
@@ -43,6 +44,16 @@ check('UIWindow(windowScene: windowScene)' in swift, 'window attached to connect
 check('UIWindow(frame: UIScreen.main.bounds)' not in swift, 'legacy application-owned window removed')
 check('window.rootViewController = RiseViewController()' in swift and 'window.makeKeyAndVisible()' in swift, 'scene still presents the web container')
 if args.app_bundle:
+    watch = args.app_bundle / 'Watch/TheRiseWatch.app'
+    widget = args.app_bundle / 'PlugIns/RiseOnWater.appex'
+    companion = plistlib.loads((watch / 'Info.plist').read_bytes())
+    extension = plistlib.loads((widget / 'Info.plist').read_bytes())
+    phone = plistlib.loads((args.app_bundle / 'Info.plist').read_bytes())
+    check(companion.get('WKApplication') and companion.get('WKCompanionAppBundleIdentifier') == phone['CFBundleIdentifier'], 'Watch companion matches iPhone')
+    check(extension['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension', 'WidgetKit extension embedded')
+    for folder, config in [(watch, companion), (widget, extension)]:
+        check((folder / config['CFBundleExecutable']).is_file(), f'{folder.name} executable present')
+        check(all(config[key] == phone[key] for key in ('CFBundleShortVersionString', 'CFBundleVersion')), f'{folder.name} versions match phone')
     manifest_checks(plistlib.loads((args.app_bundle / 'Info.plist').read_bytes()), 'built plist', resolved=True)
     check((args.app_bundle / 'Web/the-rise-app.html').is_file(), 'HTML is bundled at the native load path')
     check((args.app_bundle / 'Web/the-rise-app.html').read_bytes() == (root / 'ios/TheRise/TheRise/Web/the-rise-app.html').read_bytes(), 'built HTML matches snapshot source')

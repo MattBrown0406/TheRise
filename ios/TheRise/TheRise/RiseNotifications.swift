@@ -149,31 +149,45 @@ enum RiseNotifications {
         }
     }
 
-    /// Reads every alert-enabled gauge in one USGS request and posts a
-    /// notification for a water whose flow has just moved into the angler's
-    /// range. One short request, not one per water: a background refresh
-    /// gets about thirty seconds, and gauge after gauge on a poor signal
-    /// spent it on the first waters and never reached the rest. Returns
-    /// false if the run was cut short.
+    /// Batch the federal sites and read Oregon's per-station pages in
+    /// parallel, keeping the same ten-second timeout for each service.
+    private static func fetchFlows(sites: Set<String>, now: Date) async -> [String: RiseFlowReading] {
+        var requests: [(url: URL, oregonSite: String?)] = []
+        let oregon = sites.intersection(RiseAlerts.oregonSites.values)
+        if let url = RiseAlerts.usgsURL(sites: sites.subtracting(oregon).sorted()) {
+            requests.append((url, nil))
+        }
+        for site in oregon {
+            if let url = RiseAlerts.oregonURL(site: site) { requests.append((url, site)) }
+        }
+        return await withTaskGroup(of: [String: RiseFlowReading].self) { group in
+            for (url, site) in requests {
+                var request = URLRequest(url: url, timeoutInterval: 10)
+                request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                request.setValue(site == nil ? "application/json" : "text/html", forHTTPHeaderField: "Accept")
+                group.addTask { [request] in
+                    guard let (data, response) = try? await URLSession.shared.data(for: request),
+                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return [:] }
+                    if let site {
+                        guard let reading = RiseAlerts.parseOregonFlow(data, site: site, now: now) else { return [:] }
+                        return [site: reading]
+                    }
+                    return RiseAlerts.parseUsgsFlows(data, now: now).filter { sites.contains($0.key) && !oregon.contains($0.key) }
+                }
+            }
+            var readings: [String: RiseFlowReading] = [:]
+            for await result in group { readings.merge(result, uniquingKeysWith: { first, _ in first }) }
+            return readings
+        }
+    }
+
     @discardableResult
     static func runFlowCheck(now: Date = Date()) async -> Bool {
         let rules = RiseAlerts.loadRules().filter { $0.flow != nil && RiseAlerts.isValidSiteId($0.site) }
         guard !rules.isEmpty else { return true }
         guard await canDeliver() else { return true }
-        guard let url = RiseAlerts.usgsURL(sites: rules.map { $0.site }) else { return true }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        // No answer, or an error status, is no reading for any water.
-        var readings: [String: RiseFlowReading] = [:]
-        if let fetched = try? await URLSession.shared.data(for: request) {
-            let (data, response) = fetched
-            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                readings = RiseAlerts.parseUsgsFlows(data, now: now)
-            }
-        }
+        let sites = Set(rules.map { RiseAlerts.oregonSites[$0.waterId] ?? $0.site })
+        let readings = await fetchFlows(sites: sites, now: now)
 
         var state = RiseAlerts.loadFlowState()
         var completed = true
@@ -182,16 +196,23 @@ enum RiseNotifications {
                 completed = false
                 break
             }
-            guard let flow = rule.flow, let reading = readings[rule.site] else { continue }
+            let site = RiseAlerts.oregonSites[rule.waterId] ?? rule.site
+            guard let flow = rule.flow, let reading = readings[site] else { continue }
             let key = RiseAlerts.flowStateKey(waterId: rule.waterId, flow: flow)
             let decision = RiseAlerts.flowDecision(flow: flow, reading: reading, previous: state[key], now: now)
-            state[key] = decision.state
             if decision.notify {
                 let planned = RiseAlerts.flowNotification(rule: rule, flow: flow, reading: reading)
                 // A nil trigger delivers now.
                 let notification = UNNotificationRequest(identifier: planned.identifier, content: content(for: planned), trigger: nil)
-                try? await UNUserNotificationCenter.current().add(notification)
+                do {
+                    try await UNUserNotificationCenter.current().add(notification)
+                } catch {
+                    // A failed enqueue must not consume the day's alert.
+                    completed = false
+                    continue
+                }
             }
+            state[key] = decision.state
         }
         RiseAlerts.saveFlowState(RiseAlerts.prunedFlowState(state, rules: rules))
         return completed

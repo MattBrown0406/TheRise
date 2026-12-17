@@ -73,7 +73,9 @@ flush() {
     now="${rest%%|*}"; zone="${rest#*|}"
     one "$index" "$suite" "$now" "$zone" &
     index=$((index + 1)); running=$((running + 1))
-    if [ "$running" -ge "$jobs" ]; then wait -n; running=$((running - 1)); fi
+    # macOS ships Bash 3.2, which has no wait -n. Wait for a full
+    # batch before starting another, including the serial browser runs.
+    if [ "$running" -ge "$jobs" ]; then wait; running=0; fi
   done
   wait
   index=0
